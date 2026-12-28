@@ -1648,7 +1648,7 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
 
   // 缓存优先：`hobo_media` 是我们自己写的有序媒体，带了清晰度与视频序号，
   // 比从微博原始字段重新推断更准（也就不会把多视频微博还原成一个）。
-  final media =
+  final ownMedia =
       _mediaFromCache(o) ??
       _buildMedia(o: o, id: id, pics: pics, pageVideo: pageVideo);
 
@@ -1671,6 +1671,7 @@ Status? _parseStatus(Map<String, dynamic>? o, int depth) {
   final retweeted = depth < 2
       ? _parseStatus(o.obj('retweeted_status'), depth + 1)
       : null;
+  final media = _withoutQuotedVideos(ownMedia, retweeted);
 
   String? voteId;
   if (page != null) {
@@ -2378,6 +2379,59 @@ String _mediaPathKey(String url) {
   final uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return url.trim().toLowerCase();
   return '${uri.host.toLowerCase()}${uri.path.toLowerCase()}';
+}
+
+/// 判断两条视频是否为同一条用的键：封面文件名、视频页 `fid`、媒体文件路径。
+///
+/// 解析不到直链时 [VideoInfo.url] 会是视频页或 `sinaweibo://` 地址，这类地址靠
+/// query 区分视频，不能像媒体直链那样只比较 `host + path`。
+Set<String> _videoIdentityKeys(VideoInfo video) {
+  final keys = <String>{};
+  final cover = _picKey(video.cover);
+  if (cover.isNotEmpty) keys.add('cover:$cover');
+  for (final raw in [video.url, for (final q in video.qualities) q.url]) {
+    final url = raw.trim();
+    if (url.isEmpty) continue;
+    final uri = Uri.tryParse(url);
+    final fid = uri?.queryParameters['fid'] ?? '';
+    if (fid.isNotEmpty) {
+      keys.add('fid:$fid');
+    } else if (uri != null && uri.path.split('/').last.contains('.')) {
+      keys.add('file:${_mediaPathKey(url)}');
+    } else {
+      keys.add('url:$url');
+    }
+  }
+  return keys;
+}
+
+/// 去掉转发微博外层与原博重复的视频，只在原博引用块里保留一份。
+///
+/// `weibo.com/ajax` 会把原博的 `page_info` 原样复制到转发微博外层，
+/// `m.weibo.cn` 则只放在 `retweeted_status` 里。转发者自己另带的视频不受影响。
+List<StatusMedia> _withoutQuotedVideos(
+  List<StatusMedia> media,
+  Status? quoted,
+) {
+  if (quoted == null || !media.any((item) => item.isVideo)) return media;
+  final quotedKeys = <String>{
+    for (final video in quoted.videos) ..._videoIdentityKeys(video),
+  };
+  if (quotedKeys.isEmpty) return media;
+  final kept = [
+    for (final item in media)
+      if (item.video == null ||
+          !_videoIdentityKeys(item.video!).any(quotedKeys.contains))
+        item,
+  ];
+  if (kept.length == media.length) return media;
+  var index = 0;
+  return [
+    for (final item in kept)
+      item.video != null
+          ? StatusMedia.video(item.video!.withIndex(index++))
+          : item,
+  ];
 }
 
 List<_PlaybackEntry> _parsePlaybackEntries(List<dynamic>? arr) {

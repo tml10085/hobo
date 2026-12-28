@@ -211,6 +211,80 @@ void main() {
       expect(quoted!.retweeted!.videos.length, 2);
       expect(quoted.videos, isEmpty);
     });
+
+    // weibo.com/ajax 会把原博的 page_info 原样复制到转发微博外层。
+    Map<String, dynamic> page(String fid, String cover, {String? file}) => {
+      'type': '11',
+      'object_type': 'video',
+      'object_id': fid,
+      'page_url': 'sinaweibo://infopage?containerid=230444$fid',
+      'page_pic': 'https://wx1.sinaimg.cn/orj480/$cover.jpg',
+      'media_info': {
+        if (file != null)
+          'stream_url_hd':
+              'https://f.video.weibocdn.com/o0/$file.mp4?label=mp4_720p&Expires=$fresh',
+      },
+    };
+    Map<String, dynamic> repost(
+      Map<String, dynamic> outer,
+      Map<String, dynamic> inner,
+    ) => {
+      'id': '4900000000000030',
+      'text': '转发微博',
+      'page_info': outer,
+      'retweeted_status': {
+        'id': '4900000000000031',
+        'text': '原博',
+        'page_info': inner,
+      },
+    };
+
+    test('外层与原博是同一个视频时只在原博里保留一份', () {
+      final status = Status.from(
+        repost(page('1034:1', 'a', file: 'a'), page('1034:1', 'a', file: 'a')),
+      )!;
+      expect(status.media, isEmpty);
+      expect(status.webCard, isNull);
+      expect(status.retweeted!.videos.length, 1);
+
+      final cached = Status.from(status.toJson())!;
+      expect(cached.videos, isEmpty);
+      expect(cached.retweeted!.videos.length, 1);
+    });
+
+    test('旧版本写入缓存的重复视频，读回时也会去掉', () {
+      final media = {
+        'type': 'video',
+        'url': 'https://f.video.weibocdn.com/o0/a.mp4?label=mp4_720p',
+        'cover': 'https://wx1.sinaimg.cn/orj480/a.jpg',
+      };
+      final status = Status.from({
+        'id': '4900000000000032',
+        'text': '转发微博',
+        'hobo_media': [media],
+        'retweeted_status': {
+          'id': '4900000000000033',
+          'text': '原博',
+          'hobo_media': [media],
+        },
+      })!;
+      expect(status.videos, isEmpty);
+      expect(status.retweeted!.videos.length, 1);
+    });
+
+    test('转发者自己另带的视频要保留，包括只有视频页地址的情况', () {
+      final direct = Status.from(
+        repost(page('1034:2', 'b', file: 'b'), page('1034:1', 'a', file: 'a')),
+      )!;
+      expect(direct.videos.length, 1);
+      expect(direct.retweeted!.videos.length, 1);
+
+      final pageOnly = Status.from(
+        repost(page('1034:2', 'b'), page('1034:1', 'a')),
+      )!;
+      expect(pageOnly.videos.length, 1);
+      expect(pageOnly.retweeted!.videos.length, 1);
+    });
   });
 
   group('缓存往返', () {
