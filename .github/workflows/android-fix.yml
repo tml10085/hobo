@@ -14,6 +14,8 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.47.6"
+  # models_test 的时间用例把本机时间当作 +0800，只在中国时区成立。
+  TZ: Asia/Shanghai
 
 jobs:
   analyze:
