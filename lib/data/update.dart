@@ -87,20 +87,26 @@ class UpdateCheckResult {
 }
 
 abstract final class Updater {
-  /// GitHub 账号与仓库名；所有对外地址都由这两段拼出来。
-  static const owner = 'ashshay';
+  /// 检查更新用的 GitHub 账号与仓库名：指向 fork（tml10085/hobo）。
+  ///
+  /// fork 的安装包用自己的固定签名，和上游 ashshay/hobo 的签名不同，
+  /// 若去上游取包会因签名冲突装不上，所以发布与更新都走 fork。
+  static const owner = 'tml10085';
   static const repository = 'hobo';
 
-  /// 仓库主页，`https://github.com/ashshay/hobo`。
+  /// 上游原作者账号：只用于项目主页（GitHub Pages 介绍站点）。
+  static const upstreamOwner = 'ashshay';
+
+  /// 仓库主页，`https://github.com/tml10085/hobo`。
   static const repoUrl = 'https://github.com/$owner/$repository';
 
-  /// GitHub Pages 站点，`https://ashshay.github.io/hobo/`。
-  static const homepage = 'https://$owner.github.io/$repository/';
+  /// 上游的 GitHub Pages 介绍站点，`https://ashshay.github.io/hobo/`。
+  static const homepage = 'https://$upstreamOwner.github.io/$repository/';
 
-  /// Releases 列表，`https://github.com/ashshay/hobo/releases`。
+  /// Releases 列表，`https://github.com/tml10085/hobo/releases`。
   static const releasesPage = '$repoUrl/releases';
 
-  /// GitHub 最新 Release 页面，`https://github.com/ashshay/hobo/releases/latest`。
+  /// GitHub 最新 Release 页面，`https://github.com/tml10085/hobo/releases/latest`。
   static const latestReleasePage = '$releasesPage/latest';
 
   /// GitHub REST 接口：拉取最近 15 条 release，自己按版本号挑出最新的正式版。
@@ -120,14 +126,29 @@ abstract final class Updater {
   /// `1.09（build 11）`
   static const versionLabel = '$displayVersion（build $buildNumber）';
 
+  /// 参与更新比较的当前版本：`版本号.构建号`，例如 `2.1.2.50012`。
+  ///
+  /// fork 的 CI 每次打包版本号不变、只递增构建号（pubspec 的 `+N` × 1000 + 第几次构建），
+  /// Release 标签同样是 `v2.1.2.50012` 这种四段式，所以要把构建号拼进来比较，
+  /// 否则同一版本号的后续构建永远不会被当成更新。
   static Future<String> currentVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      if (info.version.trim().isNotEmpty) return info.version.trim();
+      final version = info.version.trim();
+      if (version.isNotEmpty) {
+        return withBuildNumber(version, info.buildNumber);
+      }
     } on Object {
       // 单元测试或非平台环境下回退到内置版本常量。
     }
-    return displayVersion;
+    return withBuildNumber(displayVersion, buildNumber);
+  }
+
+  /// `2.1.2` + `50012` → `2.1.2.50012`；构建号缺失或不是纯数字时原样返回版本号。
+  static String withBuildNumber(String version, String build) {
+    final b = build.trim();
+    if (b.isEmpty || int.tryParse(b) == null) return version;
+    return '$version.$b';
   }
 
   /// 检查是否有新版本。

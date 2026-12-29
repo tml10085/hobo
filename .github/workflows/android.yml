@@ -1,4 +1,4 @@
-name: Android APK
+﻿name: Android APK
 
 on:
   push:
@@ -58,11 +58,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      # 打包后要更新 main-latest 预发布版。
+      # 打包后要发布 Release，App 内「检查更新」从这里取新版。
       contents: write
     env:
       # 固定签名证书的 SHA-256 指纹：签出来的 APK 必须是这把钥匙，否则手机上没法覆盖升级。
       EXPECTED_CERT_SHA256: "c57b494f51645e5c78f2e3e8b5aa013141f8080550dec3aa03b9e728d5c8df4d"
+      # 保留最近几个 Release，更早的连同标签一起删掉。
+      KEEP_RELEASES: "5"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -75,6 +77,19 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Compute version
+        run: |
+          set -euo pipefail
+          RAW=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
+          VERSION=${RAW%%+*}
+          PUB_BUILD=${RAW##*+}
+          # 构建号 = pubspec 的 +N × 1000 + 本工作流第几次运行：始终递增，
+          # 安卓可覆盖升级，App 内按「版本号.构建号」比较也能认出新构建。
+          BUILD=$(( PUB_BUILD * 1000 + GITHUB_RUN_NUMBER % 1000 ))
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD=${BUILD}" >> "$GITHUB_ENV"
+          echo "TAG=v${VERSION}.${BUILD}" >> "$GITHUB_ENV"
+          echo "版本 ${VERSION}，构建号 ${BUILD}"
       - name: Decode signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -90,7 +105,9 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name="${VERSION}" --build-number="${BUILD}"
       - name: Verify signing certificate
         run: |
           set -euo pipefail
@@ -105,10 +122,9 @@ jobs:
       - name: Collect APK
         run: |
           set -euo pipefail
-          VERSION=$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | tr '+' '_')
-          SHA=${GITHUB_SHA::7}
           mkdir -p out
-          cp build/app/outputs/flutter-apk/app-release.apk "out/hobo-${VERSION}-${SHA}-arm64.apk"
+          # 文件名固定，方便用 /releases/latest/download/hobo-arm64.apk 这个不变的链接下载。
+          cp build/app/outputs/flutter-apk/app-release.apk out/hobo-arm64.apk
           cd out && sha256sum *.apk | tee SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -116,28 +132,35 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 30
-      - name: Update main-latest prerelease
+      - name: Publish release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           SHA=${GITHUB_SHA::7}
-          VERSION=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
-          cp out/hobo-*-arm64.apk out/hobo-arm64.apk
-          SUBJECT=$(git log -1 --format=%s)
           {
-            echo "fork \`main\` 的最新自动构建（提交 \`${SHA}\`，版本 ${VERSION}）。"
+            echo "fork \`main\` 自动构建：版本 ${VERSION}，构建号 ${BUILD}，提交 \`${SHA}\`。"
             echo
-            echo "最新提交：${SUBJECT}"
+            echo "最近的提交："
+            git log -5 --format='- %s' 2>/dev/null || true
             echo
-            echo "**安装**：下载下方 \`hobo-arm64.apk\`（arm64）。使用固定签名，之后的版本可直接覆盖升级。"
+            echo "下载 \`hobo-arm64.apk\` 直接覆盖安装（固定签名，数据保留）。"
           } > "${RUNNER_TEMP}/notes.md"
-          # 删掉旧的发布和标签再重建，让 main-latest 指向这次提交，下载链接保持不变。
-          gh release delete main-latest --cleanup-tag --yes || true
-          gh release create main-latest \
+          gh release delete "${TAG}" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "${TAG}" \
             --target "${GITHUB_SHA}" \
-            --prerelease \
-            --title "main 最新构建 (${SHA})" \
+            --latest \
+            --title "Hobo ${VERSION}（build ${BUILD}）" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             out/hobo-arm64.apk out/SHA256SUMS.txt
+          # 旧的滚动预发布版已被版本化 Release 取代。
+          gh release delete main-latest --cleanup-tag --yes 2>/dev/null || true
+          # 只留最近 KEEP_RELEASES 个 v* 版本。
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("v"))] | sort_by(.createdAt) | reverse | .[].tagName' \
+            | tail -n +$(( KEEP_RELEASES + 1 )) \
+            | while read -r old; do
+                echo "删除旧 Release ${old}"
+                gh release delete "${old}" --cleanup-tag --yes || true
+              done
