@@ -115,6 +115,10 @@ void main() {
     await tester.pumpWidget(host(const SearchPage(showBack: false)));
     await tester.pumpAndSettle();
 
+    // 发现页默认停在推荐博文，先切到热搜。
+    await tester.tap(find.text('热搜'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.textContaining('测试热搜一号'));
     await tester.pumpAndSettle();
 
