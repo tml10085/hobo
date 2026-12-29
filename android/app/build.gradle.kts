@@ -14,6 +14,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // 固定的正式签名：CI 从仓库 Secrets 解出密钥库并通过环境变量传进来，
+    // 这样每次构建签名一致，手机上能直接覆盖升级。没配置时（本地调试）退回 debug 签名。
+    val releaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH")?.trim().orEmpty()
+    val hasReleaseKeystore = releaseKeystore.isNotEmpty() && file(releaseKeystore).exists()
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storeType = "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.trim()
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim()
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.trim()
+            }
+        }
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.hobo.app"
@@ -37,9 +53,9 @@ android {
             manifestPlaceholders["enableImpeller"] = "false"
         }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (hasReleaseKeystore) "release" else "debug",
+            )
             // Room / WorkManager 的反射入口需要额外 keep 规则，否则 R8 会裁掉
             // WorkDatabase_Impl 的构造器导致启动崩溃（见 proguard-rules.pro）。
             proguardFiles(

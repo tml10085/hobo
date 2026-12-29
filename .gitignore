@@ -51,3 +51,9 @@ app.*.map.json
 /tool/engine/
 /tool/engine-mirror/
 
+
+# 签名密钥绝不入库
+*.jks
+*.keystore
+*.p12
+key.properties
