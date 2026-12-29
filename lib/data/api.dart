@@ -591,7 +591,7 @@ class Api {
     String userAgent = webUa,
   ]) => {
     'User-Agent': userAgent,
-    'Referer': referer,
+    if (referer.isNotEmpty) 'Referer': referer,
     if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
   };
 

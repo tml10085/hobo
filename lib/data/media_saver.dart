@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+import 'image_disk_cache.dart' show sinaImageReferer;
 import 'models.dart';
 
 /// 批量保存图片的结果统计。
@@ -71,17 +72,31 @@ class MediaSaver {
   static String _nextStamp() =>
       '${DateTime.now().millisecondsSinceEpoch}_${++_fileSeq}';
 
+  /// 下载一张图；来源页被图床节点拒绝（403）时不带 Referer 再试一次。
+  static Future<List<int>> _downloadImageBytes(
+    String url, {
+    String? cookie,
+    required String referer,
+  }) async {
+    try {
+      return await Api.downloadBytes(url, cookie: cookie, referer: referer);
+    } on ApiHttpException catch (e) {
+      if (e.code != 403 || referer.isEmpty) rethrow;
+      return Api.downloadBytes(url, cookie: cookie, referer: '');
+    }
+  }
+
   /// 优先下载原图地址，若原图路径不可用则退回原始 URL。
   static Future<(List<int> bytes, String url)> _downloadImageWithFallback(
     String rawUrl, {
     String? cookie,
-    String referer = 'https://m.weibo.cn/',
+    String referer = sinaImageReferer,
   }) async {
     final fallback = rawUrl.trim();
     final preferred = originalImageUrl(fallback);
     if (preferred.isNotEmpty && preferred != fallback) {
       try {
-        final bytes = await Api.downloadBytes(
+        final bytes = await _downloadImageBytes(
           preferred,
           cookie: cookie,
           referer: referer,
@@ -91,7 +106,7 @@ class MediaSaver {
         // 原图路径不可用时退回原地址。
       }
     }
-    final bytes = await Api.downloadBytes(
+    final bytes = await _downloadImageBytes(
       fallback,
       cookie: cookie,
       referer: referer,
@@ -103,7 +118,7 @@ class MediaSaver {
   static Future<String> saveImage(
     String url, {
     String? cookie,
-    String referer = 'https://m.weibo.cn/',
+    String referer = sinaImageReferer,
   }) async {
     final (bytes, chosenUrl) = await _downloadImageWithFallback(
       url,

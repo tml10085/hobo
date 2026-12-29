@@ -12,6 +12,18 @@ import 'package:path/path.dart' as p;
 import '../platform_support.dart';
 import 'native_http.dart';
 
+/// 微博图床（`sinaimg.cn`）请求用的来源页。
+///
+/// 图床有多组 CDN 节点，其中一部分对 `https://m.weibo.cn/` 一律回 403，
+/// 而 `https://weibo.com/` 在所有已知节点上都放行。域名落到哪组节点由 DNS 决定，
+/// 用错来源就会表现为「某些网络下部分图片加载不出来」。
+const sinaImageReferer = 'https://weibo.com/';
+
+bool _isSinaImageHost(String host) {
+  final lower = host.toLowerCase();
+  return lower == 'sinaimg.cn' || lower.endsWith('.sinaimg.cn');
+}
+
 /// 轻量异步图片磁盘缓存：避免信息流回滑或切栏时把被内存 ImageCache 挤出的图片重新走网络下载。
 ///
 /// 目录未初始化时（例如单测环境）自动退化为直连拉取，由测试环境的 HttpOverrides 正常接管。
@@ -137,19 +149,39 @@ abstract final class ImageDiskCache {
     StreamController<ImageChunkEvent>? chunkEvents,
   }) async {
     final uri = Uri.base.resolve(url);
-    if (hoboIsIOS) {
-      final headerMap = <String, String>{...?headers};
-      final host = uri.host.toLowerCase();
-      final hasReferer = headerMap.keys.any(
-        (key) => key.toLowerCase() == HttpHeaders.refererHeader,
+    final hasReferer =
+        headers?.keys.any(
+          (key) => key.toLowerCase() == HttpHeaders.refererHeader,
+        ) ??
+        false;
+    if (hasReferer || !_isSinaImageHost(uri.host)) {
+      return _fetchOnce(uri, headers: headers, chunkEvents: chunkEvents);
+    }
+    try {
+      return await _fetchOnce(
+        uri,
+        headers: {...?headers, HttpHeaders.refererHeader: sinaImageReferer},
+        chunkEvents: chunkEvents,
       );
-      if ((host == 'sinaimg.cn' || host.endsWith('.sinaimg.cn')) &&
-          !hasReferer) {
-        headerMap[HttpHeaders.refererHeader] = 'https://m.weibo.cn/';
-      }
+    } on NetworkImageLoadException catch (e) {
+      if (e.statusCode != HttpStatus.forbidden) rethrow;
+      // 防盗链规则随节点而变：来源页被拒时不带 Referer 再试一次。
+      return _fetchOnce(uri, headers: headers, chunkEvents: chunkEvents);
+    }
+  }
+
+  static Future<Uint8List> _fetchOnce(
+    Uri uri, {
+    Map<String, String>? headers,
+    StreamController<ImageChunkEvent>? chunkEvents,
+  }) async {
+    if (hoboIsIOS) {
       final response = await _iosClient().get<List<int>>(
         uri.toString(),
-        options: Options(responseType: ResponseType.bytes, headers: headerMap),
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: <String, String>{...?headers},
+        ),
       );
       final status = response.statusCode ?? 0;
       if (status != HttpStatus.ok) {
@@ -175,11 +207,6 @@ abstract final class ImageDiskCache {
     }
     final request = await _client.getUrl(uri);
     headers?.forEach((name, value) => request.headers.set(name, value));
-    final host = uri.host.toLowerCase();
-    if ((host == 'sinaimg.cn' || host.endsWith('.sinaimg.cn')) &&
-        request.headers.value(HttpHeaders.refererHeader) == null) {
-      request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
-    }
     final response = await request.close();
     if (response.statusCode != HttpStatus.ok) {
       await response.drain<List<int>>(<int>[]);
