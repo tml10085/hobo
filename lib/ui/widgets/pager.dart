@@ -169,6 +169,8 @@ class HoboPager extends StatefulWidget {
     this.onNeedsPage,
     this.enabled = true,
     this.clipBehavior = Clip.hardEdge,
+    this.acceptsChildOverscroll = true,
+    this.jumpOnIndexChange = false,
   });
 
   final HoboPagerController controller;
@@ -188,8 +190,30 @@ class HoboPager extends StatefulWidget {
   final bool enabled;
   final Clip clipBehavior;
 
+  /// 子树里的 [HoboPager] 横滑到头还继续往外拉时，把这一次手势接过来自己翻页
+  /// （例如信息流滑到最后一个分组再左滑 → 切到下一个底栏页）。
+  final bool acceptsChildOverscroll;
+
+  /// 外部改 [index]（点底栏）时直接跳页而不是弹簧滑过去：
+  /// 跨好几页的滑动会把中间的页一路刷过去，底栏这种场景不需要。
+  final bool jumpOnIndexChange;
+
   @override
   State<HoboPager> createState() => _HoboPagerState();
+}
+
+/// 把愿意接手子分页越界手势的 [HoboPager] 暴露给子树。
+class _PagerHandoffScope extends InheritedWidget {
+  const _PagerHandoffScope({required this.pager, required super.child});
+
+  final _HoboPagerState pager;
+
+  static _HoboPagerState? of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_PagerHandoffScope>()?.pager;
+
+  @override
+  bool updateShouldNotify(_PagerHandoffScope oldWidget) =>
+      !identical(oldWidget.pager, pager);
 }
 
 class _HoboPagerState extends State<HoboPager> {
@@ -229,7 +253,13 @@ class _HoboPagerState extends State<HoboPager> {
     }
     if (oldWidget.index != widget.index && !controller.isDragging) {
       _reported = widget.index;
-      controller.goToPage(widget.index, animate: !_disableAnimations);
+      // 横滑松手时弹簧已经奔向新页，别打断；只有点底栏这类外部改页才直接跳。
+      final fromSwipe = (controller.targetPage - widget.index).abs() < 0.01;
+      if (widget.jumpOnIndexChange && !fromSwipe) {
+        controller.jumpToPage(widget.index);
+      } else {
+        controller.goToPage(widget.index, animate: !_disableAnimations);
+      }
     }
   }
 
@@ -260,34 +290,82 @@ class _HoboPagerState extends State<HoboPager> {
     callback(near);
   }
 
+  /// 本次手势是否已决定交给外层分页（只在第一次有横向位移时判定一次）。
+  _HoboPagerState? _handoff;
+  bool _decided = false;
+
   void _onDragStart(DragStartDetails details) {
+    _handoff = null;
+    _decided = false;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final dx = details.delta.dx;
+    if (!_decided) {
+      if (dx == 0) return;
+      _decided = true;
+      _handoff = _outerFor(dx);
+      (_handoff ?? this)._beginDrag();
+    }
+    (_handoff ?? this)._updateDrag(dx);
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    if (!_decided) return;
+    (_handoff ?? this)._finishDrag(details.primaryVelocity ?? 0);
+    _handoff = null;
+  }
+
+  void _onDragCancel() {
+    if (!_decided) return;
+    (_handoff ?? this)._finishDrag(0);
+    _handoff = null;
+  }
+
+  /// 已经在首页还往右拉、或在末页还往左拉：逐层往外找第一个还能往这个方向翻的
+  /// 分页（只经过愿意接手的外层）。找不到就自己走橡皮筋。
+  _HoboPagerState? _outerFor(double dx) {
+    if (!_atEdgeToward(dx)) return null;
+    final outer = _PagerHandoffScope.of(context);
+    if (outer == null || !outer.mounted || identical(outer, this)) return null;
+    if (!outer._canSwipe) return null;
+    if (!outer._atEdgeToward(dx)) return outer;
+    return outer._outerFor(dx);
+  }
+
+  bool get _canSwipe => widget.enabled && widget.children.length > 1;
+
+  bool _atEdgeToward(double dx) {
+    final controller = widget.controller;
+    const eps = 0.02;
+    if (dx > 0) return controller.page <= eps;
+    return controller.page >= controller.maxPage - eps;
+  }
+
+  void _beginDrag() {
     _dragDistance = 0;
     _dragFrom = widget.controller.page;
     widget.controller.beginDrag();
   }
 
-  void _onDragUpdate(DragUpdateDetails details) {
+  void _updateDrag(double dx) {
     if (_width <= 0) return;
-    _dragDistance += details.delta.dx;
+    _dragDistance += dx;
     widget.controller.dragTo(
       _dragFrom - _dragDistance / _width,
-      velocity: -details.delta.dx * 60 / _width,
+      velocity: -dx * 60 / _width,
       animate: !_disableAnimations,
     );
   }
 
-  void _onDragEnd(DragEndDetails details) {
+  void _finishDrag(double primaryVelocity) {
     if (_width <= 0) return;
-    final velocity = -(details.primaryVelocity ?? 0) / _width;
+    final velocity = -primaryVelocity / _width;
     final landed = widget.controller.endDrag(
       velocity,
       animate: !_disableAnimations,
     );
     if (landed != widget.index) widget.onIndexChanged?.call(landed);
-  }
-
-  void _onDragCancel() {
-    widget.controller.endDrag(0, animate: !_disableAnimations);
   }
 
   @override
@@ -296,18 +374,23 @@ class _HoboPagerState extends State<HoboPager> {
     return LayoutBuilder(
       builder: (context, constraints) {
         _width = constraints.maxWidth;
-        final content = ListenableBuilder(
+        Widget content = ListenableBuilder(
           listenable: controller,
           builder: (context, _) => _buildPages(controller.page),
         );
-        if (!widget.enabled || widget.children.length <= 1) return content;
+        if (widget.acceptsChildOverscroll) {
+          content = _PagerHandoffScope(pager: this, child: content);
+        }
+        final swipe = widget.enabled && widget.children.length > 1;
+        // 始终包一层 GestureDetector，只切换回调：开关横滑时子树结构不变，
+        // 各页的滚动位置与已加载数据不会因为重建而丢。
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: _onDragStart,
-          onHorizontalDragUpdate: _onDragUpdate,
-          onHorizontalDragEnd: _onDragEnd,
-          onHorizontalDragCancel: _onDragCancel,
+          onHorizontalDragStart: swipe ? _onDragStart : null,
+          onHorizontalDragUpdate: swipe ? _onDragUpdate : null,
+          onHorizontalDragEnd: swipe ? _onDragEnd : null,
+          onHorizontalDragCancel: swipe ? _onDragCancel : null,
           child: content,
         );
       },

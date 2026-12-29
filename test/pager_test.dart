@@ -75,7 +75,134 @@ Future<_PagerHostState> _pumpHost(
   return host;
 }
 
+/// 三层嵌套：outer(2 页) > middle(2 页，第一页里放 inner) > inner(2 页)。
+class _NestedHost extends StatefulWidget {
+  const _NestedHost({required this.onReady});
+
+  final ValueChanged<_NestedHostState> onReady;
+
+  @override
+  State<_NestedHost> createState() => _NestedHostState();
+}
+
+class _NestedHostState extends State<_NestedHost>
+    with TickerProviderStateMixin {
+  late final HoboPagerController outer = HoboPagerController(
+    vsync: this,
+    count: 2,
+  );
+  late final HoboPagerController middle = HoboPagerController(
+    vsync: this,
+    count: 2,
+  );
+  late final HoboPagerController inner = HoboPagerController(
+    vsync: this,
+    count: 2,
+  );
+  int outerIndex = 0;
+  int middleIndex = 0;
+  int innerIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onReady(this));
+  }
+
+  @override
+  void dispose() {
+    outer.dispose();
+    middle.dispose();
+    inner.dispose();
+    super.dispose();
+  }
+
+  static const _blank = ColoredBox(
+    color: Color(0xFF888888),
+    child: SizedBox.expand(),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery(
+      data: const MediaQueryData(size: Size(800, 600)),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 800,
+          height: 600,
+          child: HoboPager(
+            controller: outer,
+            index: outerIndex,
+            onIndexChanged: (i) => setState(() => outerIndex = i),
+            children: [
+              HoboPager(
+                controller: middle,
+                index: middleIndex,
+                onIndexChanged: (i) => setState(() => middleIndex = i),
+                children: [
+                  HoboPager(
+                    controller: inner,
+                    index: innerIndex,
+                    onIndexChanged: (i) => setState(() => innerIndex = i),
+                    children: const [_blank, _blank],
+                  ),
+                  _blank,
+                ],
+              ),
+              _blank,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
+  group('HoboPager 越界接力', () {
+    testWidgets('内层滑到头后继续横滑，逐层交给外层', (tester) async {
+      late _NestedHostState host;
+      await tester.pumpWidget(_NestedHost(onReady: (s) => host = s));
+      await tester.pump();
+
+      // 第一次：内层自己翻页。
+      await tester.dragFrom(const Offset(400, 300), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(host.innerIndex, 1);
+      expect(host.middleIndex, 0);
+      expect(host.outerIndex, 0);
+
+      // 第二次：内层到头，交给中层（不跳过中层直接到最外层）。
+      await tester.dragFrom(const Offset(400, 300), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(host.innerIndex, 1);
+      expect(host.middleIndex, 1);
+      expect(host.outerIndex, 0);
+
+      // 第三次：中层也到头，交给最外层。
+      await tester.dragFrom(const Offset(400, 300), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(host.middleIndex, 1);
+      expect(host.outerIndex, 1);
+    });
+
+    testWidgets('内层没到头时往回拉仍由内层处理', (tester) async {
+      late _NestedHostState host;
+      await tester.pumpWidget(_NestedHost(onReady: (s) => host = s));
+      await tester.pump();
+      await tester.dragFrom(const Offset(400, 300), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(host.innerIndex, 1);
+
+      await tester.dragFrom(const Offset(400, 300), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(host.innerIndex, 0);
+      expect(host.middleIndex, 0);
+      expect(host.outerIndex, 0);
+    });
+  });
+
   group('HoboPager', () {
     testWidgets('从左往右拖过半屏就翻一页', (tester) async {
       final host = await _pumpHost(tester);

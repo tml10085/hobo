@@ -138,20 +138,27 @@ void main() {
     expect(find.text('清空'), findsNothing);
   });
 
-  testWidgets('热搜与推荐博文用胶囊分成两页，可点可横滑', (tester) async {
+  testWidgets('推荐博文在前、热搜在后，用胶囊分成两页，可点可横滑', (tester) async {
     await pumpPage(tester);
     expect(find.text('热搜'), findsOneWidget);
     expect(find.text('推荐博文'), findsOneWidget);
+    // 推荐博文段在热搜段左边。
+    expect(
+      tester.getCenter(find.text('推荐博文')).dx,
+      lessThan(tester.getCenter(find.text('热搜')).dx),
+    );
     expect(pagerOf(tester).children.length, 2);
+    // 默认停在推荐博文。
     expect(pagerOf(tester).index, 0);
-    expect(find.text('1. 测试热搜一号'), findsOneWidget);
+    expect(find.text('推荐博文一号'), findsOneWidget);
 
-    await tester.tap(find.text('推荐博文'));
+    await tester.tap(find.text('热搜'));
     await tester.pumpAndSettle();
     expect(pagerOf(tester).index, 1);
     expect(pagerOf(tester).controller.page, closeTo(1, 0.01));
+    expect(find.text('1. 测试热搜一号'), findsOneWidget);
 
-    await tester.tap(find.text('热搜'));
+    await tester.tap(find.text('推荐博文'));
     await tester.pumpAndSettle();
     expect(pagerOf(tester).index, 0);
     expect(pagerOf(tester).controller.page, closeTo(0, 0.01));
@@ -167,9 +174,7 @@ void main() {
 
   testWidgets('推荐博文页展示频道胶囊与博文卡片', (tester) async {
     await pumpPage(tester);
-    await tester.tap(find.text('推荐博文'));
-    await tester.pumpAndSettle();
-
+    // 推荐博文是默认页，不用点。
     expect(find.text('推荐博文一号'), findsOneWidget);
     // 频道胶囊仍在页面顶部，可切换。
     expect(find.text('热门'), findsOneWidget);

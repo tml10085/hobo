@@ -494,6 +494,7 @@ class Settings extends ChangeNotifier {
   DockLayout _dockLayout = DockLayout.floating;
   bool _autoHideBars = true;
   bool _autoHideBottomBar = true;
+  bool _swipeBetweenTabs = true;
   bool _keepTopBar = false;
   bool _confirmLike = false;
 
@@ -761,6 +762,7 @@ class Settings extends ChangeNotifier {
         : DockLayout.values[dockLayoutIdx];
     _autoHideBars = _readBool('auto_hide_bars', true);
     _autoHideBottomBar = _readBool('auto_hide_bottom_bar', true);
+    _swipeBetweenTabs = _readBool('swipe_between_tabs', true);
     _keepTopBar = _readBool('keep_top_bar', false);
     _backgroundImagePath = _readString('background_image_path', '');
     _backgroundBlur = normalizeBackgroundBlur(
@@ -970,6 +972,9 @@ class Settings extends ChangeNotifier {
   DockLayout get dockLayout => _dockLayout;
   bool get autoHideBars => _autoHideBars;
   bool get autoHideBottomBar => _autoHideBottomBar;
+
+  /// 底栏四页（微博 / 发现 / 消息 / 我）能否左右横滑切换。
+  bool get swipeBetweenTabs => _swipeBetweenTabs;
   bool get keepTopBar => _keepTopBar;
   String get backgroundImagePath => _backgroundImagePath;
   int get backgroundBlur => _backgroundBlur;
@@ -1362,6 +1367,13 @@ class Settings extends ChangeNotifier {
     if (_autoHideBottomBar == value) return;
     _autoHideBottomBar = value;
     _prefs.setBool('auto_hide_bottom_bar', value);
+    notifyListeners();
+  }
+
+  void applySwipeBetweenTabs(bool value) {
+    if (_swipeBetweenTabs == value) return;
+    _swipeBetweenTabs = value;
+    _prefs.setBool('swipe_between_tabs', value);
     notifyListeners();
   }
 

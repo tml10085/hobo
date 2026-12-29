@@ -26,6 +26,7 @@ import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/mini_video_player.dart';
+import 'widgets/pager.dart';
 import 'widgets/remote_image.dart';
 import 'widgets/update_dialog.dart';
 
@@ -368,6 +369,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
       :glassStyle,
       :dockStyle,
       :autoHideBottomBar,
+      :swipeBetweenTabs,
       :confirmExit,
       :backdrop,
     ) = context
@@ -382,6 +384,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             NavigationDockGlassStyle glassStyle,
             NavigationDockStyle dockStyle,
             bool autoHideBottomBar,
+            bool swipeBetweenTabs,
             bool confirmExit,
             bool backdrop,
           })
@@ -395,6 +398,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             glassStyle: s.navigationDockGlassStyle,
             dockStyle: s.navigationDockStyle,
             autoHideBottomBar: s.autoHideBottomBar,
+            swipeBetweenTabs: s.swipeBetweenTabs,
             confirmExit: s.confirmExit,
             backdrop: storedImageExists(s.backgroundImagePath),
           ),
@@ -413,7 +417,13 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           ? ProfilePage(key: ValueKey('me-$uid'), showBack: false)
           : const _GuestMePage(),
     ];
-    final tabs = _TabCrossFadeHost(isM3: isM3, index: _index, children: pages);
+    final tabs = _TabCrossFadeHost(
+      isM3: isM3,
+      index: _index,
+      swipe: swipeBetweenTabs,
+      onSwiped: _onDockSelected,
+      children: pages,
+    );
     final feedFab = _index == 0
         ? FloatingActionButton(
             tooltip: '发微博（长按打开草稿箱）',
@@ -547,35 +557,53 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
   }
 }
 
-/// 保留 [IndexedStack] 保活状态；M3 下切 Tab 触发 180ms 轻量 Fade-Through。
+/// 四栏页面的容器：所有页常驻保活；可左右横滑切页（页内分栏滑到头时接力），
+/// 点底栏则直接跳页，M3 下再叠 180ms 轻量 Fade-Through。
 class _TabCrossFadeHost extends StatefulWidget {
   const _TabCrossFadeHost({
     required this.isM3,
     required this.index,
     required this.children,
+    required this.swipe,
+    required this.onSwiped,
   });
 
   final bool isM3;
   final int index;
   final List<Widget> children;
 
+  /// 是否允许左右横滑切换底栏页。
+  final bool swipe;
+
+  /// 横滑落到了新的一页。
+  final ValueChanged<int> onSwiped;
+
   @override
   State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
 }
 
 class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _fade = AnimationController(
     vsync: this,
     duration: M3Motion.fadeThroughDuration,
     value: 1,
   );
 
+  late final HoboPagerController _pager = HoboPagerController(
+    vsync: this,
+    initialPage: widget.index,
+    count: widget.children.length,
+  );
+
   @override
   void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 横滑落格时弹簧目标已经是新页，内容是滑进来的，不必再淡入一次。
+    final fromSwipe = (_pager.targetPage - widget.index).abs() < 0.01;
     if (widget.isM3 &&
         oldWidget.index != widget.index &&
+        !fromSwipe &&
         !context.disableAnimations) {
       _fade.forward(from: 0);
     }
@@ -584,13 +612,19 @@ class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
   @override
   void dispose() {
     _fade.dispose();
+    _pager.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final stack = IndexedStack(
+    final stack = HoboPager(
+      controller: _pager,
       index: widget.index,
+      enabled: widget.swipe,
+      acceptsChildOverscroll: true,
+      jumpOnIndexChange: true,
+      onIndexChanged: widget.onSwiped,
       children: widget.children,
     );
     if (!widget.isM3 || context.disableAnimations) return stack;

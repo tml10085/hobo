@@ -94,6 +94,7 @@ String exportBackupJson({
     'top_bar_glass_edge': settings.topBarGlassEdge,
     'auto_hide_bars': settings.autoHideBars,
     'auto_hide_bottom_bar': settings.autoHideBottomBar,
+    'swipe_between_tabs': settings.swipeBetweenTabs,
     'keep_top_bar': settings.keepTopBar,
     'font_scale': settings.fontScale,
     'font_weight_delta': settings.fontWeightDelta,
@@ -431,6 +432,8 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   if (autoHideBars != null) settings.applyAutoHideBars(autoHideBars);
   final autoHideBottom = asBool('auto_hide_bottom_bar');
   if (autoHideBottom != null) settings.applyAutoHideBottomBar(autoHideBottom);
+  final swipeTabs = asBool('swipe_between_tabs');
+  if (swipeTabs != null) settings.applySwipeBetweenTabs(swipeTabs);
   final keepTopBar = asBool('keep_top_bar');
   if (keepTopBar != null) settings.applyKeepTopBar(keepTopBar);
   final fontScale = asDouble('font_scale');

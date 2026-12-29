@@ -125,6 +125,15 @@ class SettingsLayoutPage extends StatelessWidget {
                 ),
               ),
               HoboRow(
+                title: '左右滑动切换底栏页面',
+                subtitle: '在微博 / 发现 / 消息 / 我之间横滑切换；页内有分栏时先滑完分栏再切页',
+                leading: const GlyphIcon(SettingsGlyphs.dock, size: 20),
+                trailing: Switch(
+                  value: settings.swipeBetweenTabs,
+                  onChanged: settings.applySwipeBetweenTabs,
+                ),
+              ),
+              HoboRow(
                 title: '顶栏不隐藏',
                 subtitle: '开启后无论怎么滚动，顶栏都常驻（优先于自动隐藏顶栏）',
                 leading: const GlyphIcon(SettingsGlyphs.layout, size: 20),

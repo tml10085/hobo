@@ -25,8 +25,8 @@ import '../widgets/user_list.dart';
 
 enum _SearchMode { feed, users, topics }
 
-/// 发现页的两个内容页：热搜榜与推荐博文，用胶囊横向分页。
-enum _DiscoverTab { hot, posts }
+/// 发现页的两个内容页：推荐博文（默认）与热搜榜，用胶囊横向分页。
+enum _DiscoverTab { posts, hot }
 
 /// 发现页：搜索、热搜榜、搜索历史。
 class SearchPage extends StatefulWidget {
@@ -71,7 +71,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   bool _historyCollapsed = false;
   bool _hotExpanded = false;
 
-  _DiscoverTab _discoverTab = _DiscoverTab.hot;
+  _DiscoverTab _discoverTab = _DiscoverTab.posts;
 
   /// 热搜 / 推荐博文两页与胶囊共用的一条弹簧。
   late final HoboPagerController _discoverPager = HoboPagerController(
@@ -695,8 +695,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
               constraints: const BoxConstraints(maxWidth: 280),
               child: HoboCapsule<_DiscoverTab>(
                 segments: const [
-                  (_DiscoverTab.hot, '热搜'),
                   (_DiscoverTab.posts, '推荐博文'),
+                  (_DiscoverTab.hot, '热搜'),
                 ],
                 value: _discoverTab,
                 onChanged: _switchDiscoverTab,
@@ -713,8 +713,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
             onIndexChanged: (index) =>
                 _switchDiscoverTab(_DiscoverTab.values[index]),
             children: [
-              _buildHotPage(settings, matcher, bottomPad),
               _buildPostsPage(bottomPad),
+              _buildHotPage(settings, matcher, bottomPad),
             ],
           ),
         ),
