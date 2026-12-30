@@ -450,6 +450,9 @@ class Store {
     List<({List<int> bytes, String? sourcePath, String mime})> items,
   ) async {
     if (items.isEmpty) return const [];
+    // 先等已排队的孤立图片清理跑完：它拿的是排队时的草稿快照，
+    // 赶在它前面落盘的新图会被当成孤立文件删掉。
+    await (_writeQueues['drafts.json'] ?? Future<void>.value());
     final dir = _draftImagesDir();
     await dir.create(recursive: true);
     final dirPath = p.normalize(dir.path);
