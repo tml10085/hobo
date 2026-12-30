@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -46,6 +48,35 @@ class RemoteImage extends StatefulWidget {
 class _RemoteImageState extends State<RemoteImage> {
   bool _manualLoaded = false;
 
+  /// 失败后整块重建 [Image] 的次数：失败的 provider 已从 ImageCache 逐出，
+  /// 换个 key 重建就会重新发起请求。
+  int _reloads = 0;
+  int _scheduledReload = -1;
+  Timer? _reloadTimer;
+
+  static const _autoReloadDelays = [Duration(seconds: 3), Duration(seconds: 10)];
+
+  void _reload() {
+    _reloadTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _reloads++);
+  }
+
+  void _scheduleAutoReload() {
+    if (_scheduledReload == _reloads || _reloads >= _autoReloadDelays.length) {
+      return;
+    }
+    _scheduledReload = _reloads;
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(_autoReloadDelays[_reloads], _reload);
+  }
+
+  @override
+  void dispose() {
+    _reloadTimer?.cancel();
+    super.dispose();
+  }
+
   Map<String, String>? _headers(BuildContext context, String targetUrl) {
     final uri = Uri.tryParse(targetUrl);
     final host = uri?.host.toLowerCase() ?? '';
@@ -59,7 +90,12 @@ class _RemoteImageState extends State<RemoteImage> {
   @override
   void didUpdateWidget(covariant RemoteImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) _manualLoaded = false;
+    if (oldWidget.url != widget.url) {
+      _manualLoaded = false;
+      _reloads = 0;
+      _scheduledReload = -1;
+      _reloadTimer?.cancel();
+    }
   }
 
   @override
@@ -203,6 +239,7 @@ class _RemoteImageState extends State<RemoteImage> {
         ? baseProvider
         : ResizeImage.resizeIfNeeded(cacheWidth, null, baseProvider);
     return Image(
+      key: ValueKey<int>(_reloads),
       image: provider,
       width: width,
       height: height,
@@ -213,17 +250,22 @@ class _RemoteImageState extends State<RemoteImage> {
         if (wasSynchronouslyLoaded || frame != null) return child;
         return _placeholder(placeholder);
       },
-      errorBuilder: (context, error, stack) => _placeholder(
-        placeholder,
-        child: Center(
-          child: GlyphIcon(
-            // 头像只有几十像素，图标跟着缩，别顶满整块。
-            Glyphs.eyeOff,
-            size: (width == null ? 20.0 : width * 0.5).clamp(12.0, 20.0),
-            color: context.colorScheme.onSurfaceVariant,
+      errorBuilder: (context, error, stack) {
+        // 偶发失败（弱网、节点抖动）稍后自动再拉。不在这里挂点按手势：
+        // 外层的点击（头像进主页、九宫格进看图）不能被失败图吞掉。
+        _scheduleAutoReload();
+        return _placeholder(
+          placeholder,
+          child: Center(
+            child: GlyphIcon(
+              // 头像只有几十像素，图标跟着缩，别顶满整块。
+              Glyphs.eyeOff,
+              size: (width == null ? 20.0 : width * 0.5).clamp(12.0, 20.0),
+              color: context.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

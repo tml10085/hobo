@@ -143,7 +143,51 @@ abstract final class ImageDiskCache {
     }
   }
 
+  /// 网络抖动重试的退避间隔；次数 = 长度 + 1。测试里可置空。
+  @visibleForTesting
+  static List<Duration> retryDelays = const [
+    Duration(milliseconds: 800),
+    Duration(seconds: 2),
+  ];
+
+  /// 是否值得重试：连接失败、超时、断流，以及 5xx / 408 / 429。
+  @visibleForTesting
+  static bool isTransientImageError(Object error) {
+    if (error is NetworkImageLoadException) {
+      final code = error.statusCode;
+      return code >= 500 || code == 408 || code == 429;
+    }
+    return error is SocketException ||
+        error is HttpException ||
+        error is TimeoutException ||
+        error is HandshakeException ||
+        error is DioException;
+  }
+
   static Future<Uint8List> _fetch(
+    String url, {
+    Map<String, String>? headers,
+    StreamController<ImageChunkEvent>? chunkEvents,
+  }) async {
+    // 图床在部分网络下要走海外节点，偶发握手超时 / 断流：退避重试几次，
+    // 别让一次抖动就把头像定格成失败图标。
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await _fetchWithReferer(
+          url,
+          headers: headers,
+          chunkEvents: chunkEvents,
+        );
+      } on Object catch (e) {
+        if (attempt >= retryDelays.length || !isTransientImageError(e)) {
+          rethrow;
+        }
+        await Future<void>.delayed(retryDelays[attempt]);
+      }
+    }
+  }
+
+  static Future<Uint8List> _fetchWithReferer(
     String url, {
     Map<String, String>? headers,
     StreamController<ImageChunkEvent>? chunkEvents,
@@ -207,7 +251,14 @@ abstract final class ImageDiskCache {
     }
     final request = await _client.getUrl(uri);
     headers?.forEach((name, value) => request.headers.set(name, value));
-    final response = await request.close();
+    // 连上了却迟迟不回响应头的节点会一直挂着转圈：限时后交给外层重试。
+    final response = await request.close().timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {
+        request.abort();
+        throw TimeoutException('image response headers', null);
+      },
+    );
     if (response.statusCode != HttpStatus.ok) {
       await response.drain<List<int>>(<int>[]);
       throw NetworkImageLoadException(

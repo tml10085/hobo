@@ -74,4 +74,44 @@ void main() {
     await ImageDiskCache.load('http://example.com/d.jpg');
     expect(referers, [null]);
   });
+
+  group('弱网重试', () {
+    setUp(() {
+      ImageDiskCache.retryDelays = const [Duration.zero, Duration.zero];
+    });
+
+    test('5xx 偶发失败后重试成功', () async {
+      var calls = 0;
+      statusFor = (_) =>
+          ++calls == 1 ? HttpStatus.serviceUnavailable : HttpStatus.ok;
+      final bytes = await ImageDiskCache.load('http://wx3.sinaimg.cn/e.jpg');
+      expect(bytes, [1, 2, 3]);
+      expect(referers.length, 2);
+    });
+
+    test('持续 5xx 最多尝试 3 次后报错', () async {
+      statusFor = (_) => HttpStatus.badGateway;
+      await expectLater(
+        ImageDiskCache.load('http://wx3.sinaimg.cn/f.jpg'),
+        throwsA(isA<NetworkImageLoadException>()),
+      );
+      expect(referers.length, 3);
+    });
+
+    test('连接类错误算可重试，404 不算', () {
+      expect(
+        ImageDiskCache.isTransientImageError(const SocketException('x')),
+        isTrue,
+      );
+      expect(
+        ImageDiskCache.isTransientImageError(
+          NetworkImageLoadException(
+            statusCode: HttpStatus.notFound,
+            uri: Uri.parse('http://a/b'),
+          ),
+        ),
+        isFalse,
+      );
+    });
+  });
 }
