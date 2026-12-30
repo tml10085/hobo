@@ -222,6 +222,7 @@ class _RemoteImageState extends State<RemoteImage> {
     Color placeholder,
     int maxCacheWidth,
   ) {
+    targetUrl = fixSinaImageUrl(targetUrl);
     final width = widget.width;
     final height = widget.height;
     // 按实际显示尺寸解码：微博原图动辄几千像素，列表里全尺寸解码会把

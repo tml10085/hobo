@@ -75,6 +75,25 @@ void main() {
     expect(referers, [null]);
   });
 
+  test('失效的默认头像地址改写到 /default/images/', () {
+    expect(
+      fixSinaImageUrl(
+        'https://ss1.sinaimg.cn/orj480/default_avatar_female_180&690',
+      ),
+      'https://tvax1.sinaimg.cn/default/images/default_avatar_female_180.gif',
+    );
+    expect(
+      fixSinaImageUrl('https://tvax2.sinaimg.cn/crop.0/default_avatar_male_50.gif'),
+      'https://tvax1.sinaimg.cn/default/images/default_avatar_male_180.gif',
+    );
+    const ok = 'https://tva1.sinaimg.cn/default/images/default_avatar_male_180.gif';
+    expect(fixSinaImageUrl(ok), ok);
+    const normal = 'https://tvax1.sinaimg.cn/crop.0.0.180.180.180/abc.jpg';
+    expect(fixSinaImageUrl(normal), normal);
+    expect(fixSinaImageUrl('https://example.com/default_avatar_male'),
+        'https://example.com/default_avatar_male');
+  });
+
   group('弱网重试', () {
     setUp(() {
       ImageDiskCache.retryDelays = const [Duration.zero, Duration.zero];

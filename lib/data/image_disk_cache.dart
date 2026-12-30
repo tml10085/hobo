@@ -19,6 +19,22 @@ import 'native_http.dart';
 /// 用错来源就会表现为「某些网络下部分图片加载不出来」。
 const sinaImageReferer = 'https://weibo.com/';
 
+final _defaultAvatarPattern = RegExp(r'default_avatar_(male|female)');
+
+/// 修正微博接口给出的失效图片地址。
+///
+/// 没设头像的用户，接口有时给 `https://ss1.sinaimg.cn/orj480/default_avatar_female_180&690`
+/// 这类地址，图床直接回 404；同一张默认头像在 `/default/images/` 下是好的。
+String fixSinaImageUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !_isSinaImageHost(uri.host)) return url;
+  if (uri.path.startsWith('/default/images/')) return url;
+  final match = _defaultAvatarPattern.firstMatch(uri.path);
+  if (match == null) return url;
+  return 'https://tvax1.sinaimg.cn/default/images/'
+      'default_avatar_${match.group(1)}_180.gif';
+}
+
 bool _isSinaImageHost(String host) {
   final lower = host.toLowerCase();
   return lower == 'sinaimg.cn' || lower.endsWith('.sinaimg.cn');
