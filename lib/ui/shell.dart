@@ -151,7 +151,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
         : '$name ${first.action}，还有 ${fresh.length - 1} 条新通知';
     unawaited(
       SystemNotifications.show(
-        title: 'Hobo 新通知',
+        title: 'Hobox 新通知',
         body: text,
         payload: 'notice_center',
       ),

@@ -81,11 +81,16 @@ class _SearchPageState extends State<SearchPage>
   String? _hotError;
   bool _historyCollapsed = false;
 
-  _DiscoverTab _discoverTab = _DiscoverTab.posts;
+  /// 发现页默认停在推荐博文；带着搜索词打开的（点热搜进来的）搜索页，
+  /// 返回到浏览页时停在热搜，回到用户来的地方。
+  late _DiscoverTab _discoverTab = widget.initialQuery.trim().isEmpty
+      ? _DiscoverTab.posts
+      : _DiscoverTab.hot;
 
   /// 热搜 / 推荐博文两页与胶囊共用的一条弹簧。
   late final HoboPagerController _discoverPager = HoboPagerController(
     vsync: this,
+    initialPage: _discoverTab.index,
     count: _DiscoverTab.values.length,
   );
 

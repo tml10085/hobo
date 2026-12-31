@@ -95,7 +95,7 @@ void main() {
       },
     );
     expect(find.byType(OnboardingPage), findsOneWidget);
-    expect(find.text('欢迎来到 Hobo 2.0'), findsOneWidget);
+    expect(find.text('欢迎来到 Hobox 2.0'), findsOneWidget);
 
     await tester.tap(find.text('开始探索 2.0'));
     await tester.pumpAndSettle();
@@ -114,7 +114,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('先登录账号再进入'), findsOneWidget);
 
-    await tester.tap(find.text('进入 Hobo 2.0'));
+    await tester.tap(find.text('进入 Hobox 2.0'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(env.settings.v2WelcomeShown, isTrue);
@@ -146,7 +146,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('下一步'));
     await tester.pumpAndSettle();
-    expect(find.text('进入 Hobo 2.0'), findsOneWidget);
+    expect(find.text('进入 Hobox 2.0'), findsOneWidget);
     expect(find.text('先登录账号再进入'), findsNothing);
   });
 

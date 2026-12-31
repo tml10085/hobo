@@ -356,7 +356,7 @@ class _HoboAppState extends State<HoboApp> {
           return AppCorners(
             scale: settings.cornerScale,
             child: PrismApp(
-              title: 'Hobo',
+              title: 'Hobox',
               onNavigationNotification: _onNavigationNotification,
               debugShowCheckedModeBanner: false,
               theme: _themeFor(Brightness.light),

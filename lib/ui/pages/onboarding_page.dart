@@ -14,7 +14,7 @@ import '../widgets/app_icon.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/status_card.dart';
 
-/// Hobo 2.0 MD Glass 全员统一 4 屏欢迎页与首次使用指南。
+/// Hobox 2.0 MD Glass 全员统一 4 屏欢迎页与首次使用指南。
 class OnboardingPage extends StatelessWidget {
   const OnboardingPage({super.key, this.onCompleted, this.isModal = false});
 
@@ -79,7 +79,7 @@ class OnboardingPage extends StatelessWidget {
     ];
 
     return OnboardingFlow(
-      appName: 'Hobo',
+      appName: 'Hobox',
       appIcon: HoboAppIcon(size: 68, shape: settings.iconShape),
       currentStyle: settings.uiStyle,
       onStyleChanged: settings.applyUiStyle,
@@ -165,7 +165,7 @@ class HoboSampleStatusCard extends StatelessWidget {
     comments: 42,
     attitudes: 128,
     liked: true,
-    user: User(id: 'preview-u', name: 'Hobo 设计预览'),
+    user: User(id: 'preview-u', name: 'Hobox 设计预览'),
     retweeted: Status(
       id: 'preview-rt',
       mid: 'preview-rt',

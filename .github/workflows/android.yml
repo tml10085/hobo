@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           SHA=${GITHUB_SHA::7}
           {
-            echo "fork \`main\` 自动构建：版本 ${VERSION}，构建号 ${BUILD}，提交 \`${SHA}\`。"
+            echo "Hobox（基于 ashshay/hobo 的 fork）\`main\` 自动构建：版本 ${VERSION}，构建号 ${BUILD}，提交 \`${SHA}\`。"
             echo
             echo "最近的提交："
             git log -5 --format='- %s' 2>/dev/null || true
@@ -151,7 +151,7 @@ jobs:
           gh release create "${TAG}" \
             --target "${GITHUB_SHA}" \
             --latest \
-            --title "Hobo ${VERSION}（build ${BUILD}）" \
+            --title "Hobox ${VERSION}（build ${BUILD}）" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             out/hobo-arm64.apk out/SHA256SUMS.txt
           # 旧的滚动预发布版已被版本化 Release 取代。

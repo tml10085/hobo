@@ -265,7 +265,7 @@ class _ImportBackupDialogState extends State<_ImportBackupDialog> {
               autofocus: true,
               minLines: 4,
               maxLines: 8,
-              decoration: const InputDecoration(hintText: '粘贴导出的 Hobo 备份 JSON…'),
+              decoration: const InputDecoration(hintText: '粘贴导出的 Hobox 备份 JSON…'),
               onChanged: _updatePreview,
             ),
             const SizedBox(height: 10),

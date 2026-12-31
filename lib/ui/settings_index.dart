@@ -674,7 +674,7 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
   // 系统与关于 → 关于 Hobo（AboutPage） / 捐赠 / 账号
   // ---------------------------------------------------------------------------
   SettingsSearchEntry(
-    title: '关于 Hobo',
+    title: '关于 Hobox',
     section: '系统与关于',
     subtitle: '版本信息、开源组件、项目主页、隐私说明与重温 2.0 欢迎页',
     keywords: ['gy', 'bb', '关于', '版本', '开源', '隐私', 'hobo'],
@@ -682,7 +682,7 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
   ),
   SettingsSearchEntry(
     title: '重温 2.0 欢迎页与使用指南',
-    section: '关于 Hobo',
+    section: '关于 Hobox',
     subtitle: '重新体验 MD Glass 双风格实时对比与效率小贴士',
     keywords: ['cw', '2.0', '2', '欢迎页', '指南', '使用指南', '重温', '欢迎'],
     onOpen: openV2Onboarding,

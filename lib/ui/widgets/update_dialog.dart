@@ -26,7 +26,7 @@ Future<void> openReleasePage(BuildContext context, [UpdateInfo? info]) async {
   final target = info?.targetReleaseUrl ?? Updater.latestReleasePage;
   final opened = await SystemBrowser.open(target);
   if (!opened && context.mounted) {
-    openWeb(context, target, title: 'Hobo 更新');
+    openWeb(context, target, title: 'Hobox 更新');
   }
 }
 
@@ -398,14 +398,14 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog>
                   ),
                 ] else if (state == UpdateDownloadState.ready) ...[
                   Text(
-                    'Hobo v${widget.info.version} 已下载完成（${formatTransferBytes(d.total > 0 ? d.total : d.received)}），点击「立即安装」调起系统安装器。',
+                    'Hobox v${widget.info.version} 已下载完成（${formatTransferBytes(d.total > 0 ? d.total : d.received)}），点击「立即安装」调起系统安装器。',
                     style: AppTextStyle.footnote
                         .of(context)
                         .copyWith(color: scheme.onSurface, height: 1.45),
                   ),
                 ] else if (state == UpdateDownloadState.needPermission) ...[
                   Text(
-                    'Android 需要允许 Hobo「安装未知应用」后才能启动安装器。授权后返回此页面即可点击「立即安装」。',
+                    'Android 需要允许 Hobox「安装未知应用」后才能启动安装器。授权后返回此页面即可点击「立即安装」。',
                     style: AppTextStyle.footnote
                         .of(context)
                         .copyWith(color: scheme.onSurface, height: 1.45),

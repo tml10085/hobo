@@ -1182,7 +1182,7 @@ class AboutPage extends StatelessWidget {
                 HoboAppIcon(size: 76, shape: settings.iconShape),
                 const SizedBox(height: 14),
                 Text(
-                  'Hobo',
+                  'Hobox',
                   style: AppTextStyle.title1.of(context).copyWith(
                     fontSize: 26,
                     fontWeight: FontWeight.w700,
@@ -1201,7 +1201,8 @@ class AboutPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: Text(
-                    'Hobo 是一个第三方微博客户端。界面采用 MD Glass 设计体系'
+                    'Hobox 是基于开源项目 Hobo（ashshay/hobo）修改的第三方微博客户端，'
+                    '遵循 GPL v3 开源。界面采用 MD Glass 设计体系'
                     '（Prism 液态玻璃 × Material 3 Expressive），底层基于 FlClash 的 prism_ui。',
                     textAlign: TextAlign.center,
                     style: AppTextStyle.footnote.of(context).copyWith(
@@ -1244,7 +1245,15 @@ class AboutPage extends StatelessWidget {
                 },
               ),
               HoboRow(
-                title: '项目主页（GitHub Pages）',
+                title: 'Hobox 源码（GitHub）',
+                subtitle: Updater.repoUrl,
+                leading: const GlyphIcon(SettingsGlyphs.network, size: 20),
+                showChevron: true,
+                onPressed: () =>
+                    openWeb(context, Updater.repoUrl, title: 'Hobox 源码'),
+              ),
+              HoboRow(
+                title: '原项目 Hobo 主页（GitHub Pages）',
                 subtitle: Updater.homepage,
                 leading: const GlyphIcon(SettingsGlyphs.network, size: 20),
                 showChevron: true,
@@ -1259,7 +1268,7 @@ class AboutPage extends StatelessWidget {
                   context,
                   title: '隐私说明',
                   message:
-                      'Hobo 不收集任何账号数据。Cookie、草稿、收藏与浏览历史都保存在本机，'
+                      'Hobox 不收集任何账号数据。Cookie、草稿、收藏与浏览历史都保存在本机，'
                       '卸载应用即删除。所有请求直接发往微博接口。',
                 ),
               ),

@@ -42,7 +42,7 @@ class _SettingsNoticePageState extends State<SettingsNoticePage> {
       return;
     }
     final sent = await SystemNotifications.show(
-      title: 'Hobo 测试通知',
+      title: 'Hobox 测试通知',
       body: '系统通知栏消息已正常送达',
       payload: 'test',
     );

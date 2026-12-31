@@ -468,7 +468,7 @@ class _AccentPreview extends StatelessWidget {
                     ),
                     const Spacer(),
                     Text(
-                      'Hobo · 首页',
+                      'Hobox · 首页',
                       style: AppTextStyle.footnote
                           .of(context)
                           .copyWith(color: scheme.primary),

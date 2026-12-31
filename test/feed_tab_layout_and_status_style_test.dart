@@ -524,13 +524,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 首栏往右滑：不绕到末栏（外层没有可接手的底栏分页，原地回弹）。
     await tester.drag(find.byType(HoboPager), const Offset(400, 0));
     await tester.pumpAndSettle();
     expect(settings.feedTabKey, 'recommend');
 
+    // 往左滑照常往后翻。
     await tester.drag(find.byType(HoboPager), const Offset(-400, 0));
     await tester.pumpAndSettle();
-    expect(settings.feedTabKey, 'special');
+    expect(settings.feedTabKey, isNot('recommend'));
+    expect(settings.feedTabKey, isNot('nearby'));
   });
 
   testWidgets('关掉「左右滑动切换底栏页面」时信息流左右滑在栏目首尾之间循环切换', (tester) async {

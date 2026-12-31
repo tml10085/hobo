@@ -84,7 +84,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Hobo $_version',
+                          'Hobox $_version',
                           style: AppTextStyle.headline.of(context),
                         ),
                         const SizedBox(height: 3),

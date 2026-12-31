@@ -10,6 +10,7 @@ import 'package:hobo/data/settings.dart';
 import 'package:hobo/data/store.dart';
 import 'package:hobo/ui/chrome.dart';
 import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/pages/hot_search_page.dart';
 import 'package:hobo/ui/pages/search_page.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/common.dart';
@@ -159,7 +160,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(pagerOf(tester).index, 1);
     expect(pagerOf(tester).controller.page, closeTo(1, 0.01));
-    expect(find.text('1. 测试热搜一号'), findsOneWidget);
+    // 热搜榜单行：名次单独成格，标题不再拼 "1. " 前缀。
+    expect(
+      find.descendant(
+        of: find.byType(HotRankRow),
+        matching: find.text('测试热搜一号'),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('推荐博文'));
     await tester.pumpAndSettle();

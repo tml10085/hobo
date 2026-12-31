@@ -19,7 +19,7 @@
         android:xlargeScreens="true"
         android:anyDensity="true"/>
     <application
-        android:label="Hobo"
+        android:label="Hobox"
         android:name=".HoboApplication"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -70,7 +70,7 @@
             android:targetActivity=".MainActivity"
             android:exported="true"
             android:enabled="true"
-            android:label="Hobo"
+            android:label="Hobox"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
@@ -86,7 +86,7 @@
             android:targetActivity=".MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:label="Hobo"
+            android:label="Hobox"
             android:icon="@mipmap/ic_launcher_round"
             android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>

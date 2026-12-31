@@ -183,7 +183,7 @@ ParsedBackup parseBackupJson(String raw) {
     throw const FormatException('无法识别的备份格式：根节点必须是对象');
   }
   if (decoded['schema']?.toString() != backupSchemaId) {
-    throw const FormatException('这不是 Hobo 本地备份文件');
+    throw const FormatException('这不是 Hobox / Hobo 本地备份文件');
   }
   final version = decoded['version'];
   if (version is! int || version < 1) {

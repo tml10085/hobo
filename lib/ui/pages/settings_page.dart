@@ -267,7 +267,7 @@ class _SettingsPageState extends State<SettingsPage> {
             },
           ),
           HoboRow(
-            title: '关于 Hobo',
+            title: '关于 Hobox',
             subtitle: '版本与开源组件 · 隐私说明 · 重温 2.0 欢迎页',
             leading: const GlyphIcon(SettingsGlyphs.about, size: 20),
             showChevron: true,

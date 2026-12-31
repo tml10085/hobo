@@ -965,12 +965,12 @@ class _PosterFooter extends StatelessWidget {
                     const SizedBox(height: 6),
                   ],
                   Text(
-                    showQr && url.isNotEmpty ? '扫描右侧二维码查看原微博' : '由 Hobo 生成分享长图',
+                    showQr && url.isNotEmpty ? '扫描右侧二维码查看原微博' : '由 Hobox 生成分享长图',
                     style: TextStyle(fontSize: 11.5, color: muted),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Hobo · 清爽微博客户端',
+                    'Hobox · 清爽微博客户端',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,

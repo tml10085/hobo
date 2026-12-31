@@ -65,7 +65,7 @@ void main() {
     await tester.pumpWidget(_host(settings));
     await tester.pumpAndSettle();
 
-    expect(find.text('Hobo 2.1.5（build 56）'), findsOneWidget);
+    expect(find.text('Hobox 2.1.5（build 56）'), findsOneWidget);
     expect(find.textContaining('当前版本 2.1.5（build 56）'), findsOneWidget);
   });
 }
