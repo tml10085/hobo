@@ -12,6 +12,7 @@ import 'package:hobo/ui/chrome.dart';
 import 'package:hobo/ui/localizations.dart';
 import 'package:hobo/ui/pages/detail_page.dart';
 import 'package:hobo/ui/theme.dart';
+import 'package:hobo/ui/widgets/common.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -83,8 +84,15 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  Future<void> pumpDetail(WidgetTester tester, UiStyle style) async {
+  Future<void> pumpDetail(
+    WidgetTester tester,
+    UiStyle style, {
+    bool glass = false,
+  }) async {
     settings.applyUiStyle(style);
+    settings.applyLiquidGlass(
+      glass ? LiquidGlassLevel.standard : LiquidGlassLevel.off,
+    );
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -102,6 +110,9 @@ void main() {
             uiStyle: style,
           ),
           uiStyle: style,
+          liquidGlass: glass && style == UiStyle.prism
+              ? LiquidGlassQuality.standard
+              : null,
           localizationsDelegates: HoboUiLocalizations.delegates,
           supportedLocales: const [Locale('zh', 'CN')],
           locale: const Locale('zh', 'CN'),
@@ -119,12 +130,40 @@ void main() {
 
   for (final style in UiStyle.values) {
     testWidgets('${style.name} 风格的详情页都有可点的评论按钮', (tester) async {
-      await pumpDetail(tester, style);
+      await pumpDetail(tester, style, glass: style == UiStyle.prism);
       expect(find.text('详情页评论入口测试'), findsWidgets);
-      final fab = find.byType(FloatingActionButton);
+      final fab = find.byType(HoboGlassFab);
       expect(fab, findsOneWidget);
       expect(find.text('评论'), findsOneWidget);
-      expect(tester.widget<FloatingActionButton>(fab).tooltip, '评论');
+      expect(tester.widget<HoboGlassFab>(fab).tooltip, '评论');
+      final glassOn = style == UiStyle.prism;
+      expect(
+        find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+        glassOn ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.descendant(of: fab, matching: find.byType(FloatingActionButton)),
+        glassOn ? findsNothing : findsOneWidget,
+      );
     });
   }
+
+  testWidgets('Prism 关闭液态玻璃后详情页评论 FAB 退回 FloatingActionButton', (
+    tester,
+  ) async {
+    await pumpDetail(tester, UiStyle.prism);
+    final fab = find.byType(HoboGlassFab);
+    expect(fab, findsOneWidget);
+    expect(
+      find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+      findsNothing,
+    );
+    final fallback = find.descendant(
+      of: fab,
+      matching: find.byType(FloatingActionButton),
+    );
+    expect(fallback, findsOneWidget);
+    expect(tester.widget<FloatingActionButton>(fallback).tooltip, '评论');
+    expect(find.text('评论'), findsOneWidget);
+  });
 }

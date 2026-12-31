@@ -13,6 +13,7 @@ import 'data/image_disk_cache.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 import 'data/store.dart';
+import 'data/update.dart';
 import 'platform_support.dart';
 import 'ui/predictive_back.dart';
 
@@ -36,6 +37,8 @@ Future<void> main() async {
   final cache = await CacheStore.instance();
   Api.cache = cache;
   await ImageDiskCache.init(cache.directory);
+  // 更新页与设置页显示的版本号以安装包为准，避免和构建号覆盖后的版本脱节。
+  await Updater.loadInstalledVersion();
   runApp(
     HoboApp(
       settings: settings,

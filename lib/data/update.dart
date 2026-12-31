@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../platform_support.dart';
@@ -116,39 +117,61 @@ abstract final class Updater {
   /// 自动检查网络节流间隔：6 小时内优先复用本地缓存结果，避免频繁打 GitHub 接口。
   static const autoCheckInterval = Duration(hours: 6);
 
-  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 2.1.2+50` 对齐
-  /// （test/version_sync_test.dart 会校验两者一致，改 pubspec 时记得同步）。
-  static const displayVersion = '2.1.2';
+  /// 没有平台插件时的回退版本，与 `pubspec.yaml` 的 `version:` 保持一致。
+  static const _fallbackDisplayVersion = '2.1.5';
+  static const _fallbackBuildNumber = '56';
+  static String _displayVersion = _fallbackDisplayVersion;
+  static String _buildNumber = _fallbackBuildNumber;
+  static bool _installedVersionLoaded = false;
 
-  /// 跟 pubspec 的 `+N` 对齐。同一个版本号会反复出包，靠它区分是哪一次构建。
-  static const buildNumber = '50';
+  /// 当前安装包的版本号。`main()` 在启动前调用 [loadInstalledVersion] 填充；
+  /// 未成功读取时退回与 pubspec 对齐的内置值。
+  static String get displayVersion => _displayVersion;
+
+  /// 当前安装包的构建号（Android versionCode / iOS CFBundleVersion）。
+  static String get buildNumber => _buildNumber;
 
   /// `1.09（build 11）`
-  static const versionLabel = '$displayVersion（build $buildNumber）';
+  static String get versionLabel => '$_displayVersion（build $_buildNumber）';
 
-  /// 参与更新比较的当前版本：`版本号.构建号`，例如 `2.1.2.50012`。
-  ///
-  /// fork 的 CI 每次打包版本号不变、只递增构建号（pubspec 的 `+N` × 1000 + 第几次构建），
-  /// Release 标签同样是 `v2.1.2.50012` 这种四段式，所以要把构建号拼进来比较，
-  /// 否则同一版本号的后续构建永远不会被当成更新。
-  static Future<String> currentVersion() async {
+  /// 读取真实安装包版本。重装后 versionName / buildNumber 可能和源码默认值
+  /// 不同（例如发布时用 `--build-number` 覆盖），因此显示必须以此为准。
+  static Future<void> loadInstalledVersion() async {
+    if (_installedVersionLoaded) return;
     try {
       final info = await PackageInfo.fromPlatform();
       final version = info.version.trim();
-      if (version.isNotEmpty) {
-        return withBuildNumber(version, info.buildNumber);
-      }
+      final build = info.buildNumber.trim();
+      if (version.isNotEmpty) _displayVersion = version;
+      if (build.isNotEmpty) _buildNumber = build;
+      _installedVersionLoaded = true;
     } on Object {
-      // 单元测试或非平台环境下回退到内置版本常量。
+      // 单元测试或非平台环境下保留与 pubspec 对齐的回退值。
     }
-    return withBuildNumber(displayVersion, buildNumber);
   }
 
-  /// `2.1.2` + `50012` → `2.1.2.50012`；构建号缺失或不是纯数字时原样返回版本号。
+  /// 参与更新比较的当前版本：`版本号.构建号`，例如 `2.1.5.56012`。
+  ///
+  /// fork 的 CI 每次打包版本号不变、只递增构建号（pubspec 的 `+N` × 1000 + 第几次构建），
+  /// Release 标签同样是 `v2.1.5.56012` 这种四段式，所以要把构建号拼进来比较，
+  /// 否则同一版本号的后续构建永远不会被当成更新。
+  static Future<String> currentVersion() async {
+    if (!_installedVersionLoaded) await loadInstalledVersion();
+    return withBuildNumber(_displayVersion, _buildNumber);
+  }
+
+  /// `2.1.5` + `56012` → `2.1.5.56012`；构建号缺失或不是纯数字时原样返回版本号。
   static String withBuildNumber(String version, String build) {
     final b = build.trim();
     if (b.isEmpty || int.tryParse(b) == null) return version;
     return '$version.$b';
+  }
+
+  @visibleForTesting
+  static void resetInstalledVersionForTest() {
+    _displayVersion = _fallbackDisplayVersion;
+    _buildNumber = _fallbackBuildNumber;
+    _installedVersionLoaded = false;
   }
 
   /// 检查是否有新版本。

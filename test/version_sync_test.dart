@@ -1,22 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hobo/data/update.dart';
 
-/// 界面上的版本号是写死的常量，升 pubspec 时很容易漏改（曾经停在 2.0.9 好几个版本）。
+/// 回退版本号与 pubspec 的一致性由 version_code_test 守护；这里只测 fork 的四段式比较。
 void main() {
-  test('Updater 显示的版本号与 pubspec.yaml 一致', () {
-    final pubspec = File('pubspec.yaml').readAsStringSync();
-    final match = RegExp(
-      r'^version:\s*([0-9.]+)\+(\d+)\s*$',
-      multiLine: true,
-    ).firstMatch(pubspec);
-    expect(match, isNotNull, reason: 'pubspec.yaml 里找不到 version 行');
-    expect(Updater.displayVersion, match!.group(1));
-    expect(Updater.buildNumber, match.group(2));
-  });
-
   group('fork 构建的四段式版本比较', () {
     Map<String, Object?> release(String tag) => {
       'tag_name': tag,

@@ -12,6 +12,7 @@ import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../chrome.dart';
 import '../font_tuning.dart';
 import '../routes.dart';
 import '../widgets/capsule.dart';
@@ -22,6 +23,7 @@ import '../widgets/pager.dart';
 import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/user_list.dart';
+import 'hot_search_page.dart';
 
 enum _SearchMode { feed, users, topics }
 
@@ -30,16 +32,25 @@ enum _DiscoverTab { posts, hot }
 
 /// 发现页：搜索、热搜榜、搜索历史。
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key, this.initialQuery = '', this.showBack = true});
+  const SearchPage({
+    super.key,
+    this.initialQuery = '',
+    this.showBack = true,
+    this.expandSearch = false,
+  });
 
   final String initialQuery;
   final bool showBack;
+
+  /// 打开即展开并聚焦搜索框（顶栏搜索按钮直达搜索框，不先展示热搜 / 推荐博文胶囊）。
+  final bool expandSearch;
 
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
+class _SearchPageState extends State<SearchPage>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   late final TextEditingController _input = TextEditingController(
     text: widget.initialQuery,
   );
@@ -69,7 +80,6 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   bool _loadingHot = true;
   String? _hotError;
   bool _historyCollapsed = false;
-  bool _hotExpanded = false;
 
   _DiscoverTab _discoverTab = _DiscoverTab.posts;
 
@@ -85,8 +95,20 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   final ScrollController _hotScroll = ScrollController();
   final ScrollController _discoverScroll = ScrollController();
 
-  /// 热搜折叠时最多展示几条。
-  static const _hotPreviewCount = 10;
+  /// 发现页搜索框展开 / 收起动画。收起后不保留 SearchField 的焦点与键盘。
+  static const Duration _searchMotion = Duration(milliseconds: 320);
+  static const double _toolbarHeight = 56;
+  late final AnimationController _searchAnim;
+  bool _searchOpen = false;
+  bool _collapsing = false;
+  bool _focusAfterExpand = false;
+
+  /// 系统键盘是否曾经弹起：它落下而搜索框还开着，就是系统返回收起了键盘。
+  bool _keyboardWasVisible = false;
+
+  /// 发现页两个列表的滚动显隐累计位移；方向反转或到达顶部时清零。
+  double _discoverScrollAccum = 0;
+  double _hotLastPixels = 0;
 
   FeedController? _feed;
   UserListController? _users;
@@ -96,7 +118,22 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    _searchOpen =
+        widget.initialQuery.trim().isNotEmpty || widget.expandSearch;
+    _searchAnim =
+        AnimationController(
+            vsync: this,
+            duration: _searchMotion,
+            value: _searchOpen ? 1 : 0,
+          )
+          ..addStatusListener(_onSearchAnimStatus);
+    WidgetsBinding.instance.addObserver(this);
     _draft = widget.initialQuery.trim();
+    // 带着关键词直接进搜索结果时还没有请求热搜；留待清空 / 返回时再补拉。
+    if (widget.initialQuery.trim().isNotEmpty) _loadingHot = false;
+    if (widget.expandSearch && widget.initialQuery.trim().isEmpty) {
+      _focusAfterExpand = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(context.read<Repo>().warmFollowedUsers());
@@ -105,6 +142,10 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       } else {
         _loadHot();
         _ensureDiscoverFeed(_discoverChannel);
+        if (_focusAfterExpand && _searchOpen && !_collapsing) {
+          _focusAfterExpand = false;
+          _focus.requestFocus();
+        }
       }
     });
     _input.addListener(_onInputChanged);
@@ -112,7 +153,9 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
+    _searchAnim.dispose();
     _input.dispose();
     _focus.dispose();
     _pager.dispose();
@@ -125,6 +168,24 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       c.dispose();
     }
     super.dispose();
+  }
+
+  /// 系统键盘收起时同步把搜索框反向收缩：有些机型（尤其手势返回）不会
+  /// 把焦点从输入框上移走，只把软键盘落下去，仅靠 PopScope 兜不住。
+  @override
+  void didChangeMetrics() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final visible =
+          (MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0) > 0;
+      if (visible) {
+        _keyboardWasVisible = true;
+        return;
+      }
+      if (!_keyboardWasVisible) return;
+      _keyboardWasVisible = false;
+      if (_searchOpen && !_collapsing) _collapseSearch();
+    });
   }
 
   /// 横滑经过哪一格就先挂上哪一格，松手落格时内容已经在了。
@@ -196,20 +257,163 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     }
   }
 
-  /// 点「热搜榜」胶囊：开完整榜单，回来时若选了某一条就直接搜它。
-  Future<void> _openHotBoard() async {
-    final picked = await openHotBoard(context, board: _hotBoard);
-    if (!mounted || picked == null || picked.isEmpty) return;
-    _submit(picked);
+  void _setChromeHidden(bool hidden) {
+    context.read<ChromeController>().setHidden(hidden);
+  }
+
+  /// 从右侧小胶囊展开成完整搜索框；焦点等展开动画结束后才请求。
+  void _expandSearch() => _revealSearch(focus: true);
+
+  void _revealSearch({required bool focus}) {
+    final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _discoverScrollAccum = 0;
+    _setChromeHidden(false);
+    if (_searchOpen && !_collapsing) {
+      // 已经在展开途中时不再提前抢焦点，等动画结束的统一回调。
+      if (focus) {
+        _focusAfterExpand = true;
+        if (_searchAnim.value >= 1) _focus.requestFocus();
+      }
+      return;
+    }
+    setState(() {
+      _searchOpen = true;
+      _collapsing = false;
+      _focusAfterExpand = focus;
+    });
+    _searchAnim.duration = disabled ? Duration.zero : _searchMotion;
+    if (disabled) {
+      _searchAnim.value = 1;
+    } else {
+      _searchAnim.forward(from: _searchAnim.value);
+    }
+  }
+
+  /// 收起搜索框：键盘落下、输入清空，动画反向收缩到右侧小胶囊。
+  void _collapseSearch() {
+    if (!_searchOpen || _collapsing) return;
+    final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _setChromeHidden(false);
+    _debounce?.cancel();
+    _suggestSeq++;
+    _focus.unfocus();
+    _updatingInput = true;
+    _input.clear();
+    _updatingInput = false;
+    _collapsing = true;
+    _focusAfterExpand = false;
+    setState(() {
+      _draft = '';
+      _query = '';
+      _suggestions = const [];
+      _followedCandidates = const [];
+    });
+    // 独立搜索页可能是带着关键词直接进来的：回到搜索浏览页时补拉热搜 / 推荐。
+    if (_hot.isEmpty && !_loadingHot) _loadHot();
+    if (_discoverFeeds.isEmpty) _ensureDiscoverFeed(_discoverChannel);
+    _searchAnim.duration = disabled ? Duration.zero : _searchMotion;
+    if (disabled) {
+      _searchAnim.value = 0;
+    } else {
+      _searchAnim.reverse();
+    }
+  }
+
+  void _onSearchAnimStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.completed) {
+      if (!_focusAfterExpand) return;
+      _focusAfterExpand = false;
+      // 等 SearchField 这一帧真正挂上 FocusNode 再请求焦点。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchOpen && !_collapsing) _focus.requestFocus();
+      });
+    } else if (status == AnimationStatus.dismissed && _searchOpen) {
+      setState(() {
+        _searchOpen = false;
+        _collapsing = false;
+      });
+    }
+  }
+
+  /// 有搜索词 / 草稿时，返回与点搜索框清空按钮一致：先回到搜索浏览页；
+  /// 没有输入时再真正退回上一页（发现页则收起搜索框）。
+  bool get _hasSearchText => _query.isNotEmpty || _draft.isNotEmpty;
+
+  void _handleBack() {
+    if (!widget.showBack) {
+      if (_searchOpen) {
+        _collapseSearch();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+      return;
+    }
+    if (_hasSearchText) {
+      _collapseSearch();
+      return;
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  /// 发现页两个内容页共用：向下滚动累计超过阈值才藏顶栏/底栏，
+  /// 反向滚动或回到顶部立即恢复。阈值与首页 FeedPage 保持一致。
+  void _handleDiscoverScroll(double delta, bool atTop) {
+    if (_searchOpen || _query.isNotEmpty || _draft.isNotEmpty) {
+      _discoverScrollAccum = 0;
+      _setChromeHidden(false);
+      return;
+    }
+    if (atTop) {
+      _discoverScrollAccum = 0;
+      _setChromeHidden(false);
+      return;
+    }
+    if (delta == 0) {
+      _discoverScrollAccum = 0;
+      return;
+    }
+    if ((delta > 0 && _discoverScrollAccum < 0) ||
+        (delta < 0 && _discoverScrollAccum > 0)) {
+      _discoverScrollAccum = 0;
+    }
+    _discoverScrollAccum += delta;
+    final scroll = _discoverTab == _DiscoverTab.hot
+        ? _hotScroll
+        : _discoverScroll;
+    final pixels = scroll.hasClients ? scroll.position.pixels : 0.0;
+    if (_discoverScrollAccum > 24 && pixels > 240) {
+      _discoverScrollAccum = 0;
+      _setChromeHidden(true);
+    } else if (_discoverScrollAccum < -16) {
+      _discoverScrollAccum = 0;
+      _setChromeHidden(false);
+    }
+  }
+
+  bool _onHotScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollUpdateNotification) {
+      final pixels = notification.metrics.pixels;
+      final delta = pixels - _hotLastPixels;
+      _hotLastPixels = pixels;
+      if (delta.abs() > 0.5) {
+        _handleDiscoverScroll(delta, pixels <= 8);
+      }
+    } else if (notification is ScrollEndNotification) {
+      _handleDiscoverScroll(0, notification.metrics.pixels <= 8);
+    }
+    return false;
   }
 
   void _submit(String text) {
     final query = text.trim();
     if (query.isEmpty) return;
+    _setChromeHidden(false);
     // 发现页是底栏的一级页面，自己没有路由可退：点热搜就另起一页搜索，
     // 返回时才回得到发现页，而不是把整个 App 退掉。
     if (!widget.showBack) {
-      _focus.unfocus();
+      _collapseSearch();
       context.read<Settings>().pushSearchHistory(query);
       openSearch(context, query: query);
       return;
@@ -239,6 +443,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       _topics = const [];
     });
     _pager.jumpToPage(0);
+    // 从榜单直接搜时搜索框原本是收起的：展开成搜索框展示当前关键词。
+    if (!_searchOpen || _collapsing) _revealSearch(focus: false);
     _feed?.ensureLoaded();
   }
 
@@ -267,6 +473,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
 
   void _switchDiscoverTab(_DiscoverTab tab) {
     if (tab == _discoverTab) return;
+    _discoverScrollAccum = 0;
+    _setChromeHidden(false);
     setState(() => _discoverTab = tab);
   }
 
@@ -361,74 +569,243 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // 不要题头：搜索框直接占顶栏这一行，内容紧贴着它往下排。
-    return PrismScaffold(
-      bar: HoboAppBar(
-        leading: widget.showBack ? const HoboBackButton() : null,
-        title: SearchField(
-          controller: _input,
-          focusNode: _focus,
-          hintText: '搜索微博、用户、话题',
-          onSubmitted: () => _submit(_input.text),
-          onChanged: (_) {},
+    // 只有作为底栏一级页面的发现页跟随 ChromeController 的滚动显隐；
+    // 独立搜索页（有路由可退）不该被壳层的隐藏状态带跑。
+    final chromeHidden = widget.showBack
+        ? false
+        : context.select<ChromeController, bool>((c) => c.hidden);
+    final searchActive = _query.isNotEmpty || _draft.isNotEmpty;
+    final leading = _buildBarLeading();
+    return PopScope(
+      // 有搜索词 / 草稿时，系统返回与点搜索框清空按钮一致：先回到搜索浏览页，
+      // 而不是把整个搜索页弹回微博首页（issue #54）。没有输入时再真正返回。
+      // 发现页是底栏一级页面：搜索框展开时，返回先收起搜索框而不是退出 App。
+      canPop: widget.showBack ? !_hasSearchText : !_searchOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (widget.showBack ? _hasSearchText : _searchOpen) {
+          _collapseSearch();
+        }
+      },
+      child: PrismScaffold(
+        bar: HoboAppBar(
+          leading: leading,
+          // 顶栏内容自己留了左右对称的 44dp 槽位（返回 / 搜索），标题铺满整条
+          // 顶栏后再居中，胶囊才会落在屏幕正中，而不是落在返回键右侧的空档里。
+          centerTitle: true,
+          title: _buildBarTitle(),
+          titleSpacing: 0,
+          toolbarHeight: _toolbarHeight,
+          hidden: chromeHidden && !_searchOpen && !searchActive,
+          bottom: _query.isEmpty
+              ? null
+              : PreferredSize(
+                  preferredSize: const Size.fromHeight(48),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 264),
+                        child: HoboCapsule<_SearchMode>(
+                          segments: const [
+                            (_SearchMode.feed, '综合'),
+                            (_SearchMode.users, '用户'),
+                            (_SearchMode.topics, '话题'),
+                          ],
+                          value: _mode,
+                          onChanged: _switchMode,
+                          pageController: _pager,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
         ),
-        titleSpacing: widget.showBack ? 0 : 16,
-        toolbarHeight: 56,
+        // 点内容区空白：清空输入并反向收缩（列表项、按钮自己的点击优先）。
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _searchOpen ? _collapseSearch : null,
+          child: _buildBody(),
+        ),
       ),
-      body: _buildBody(),
     );
   }
 
-  Widget _buildBody() {
-    if (_query.isEmpty) {
-      return _draft.isNotEmpty ? _buildCandidates() : _buildDiscover();
+  Widget? _buildBarLeading() {
+    if (!widget.showBack) {
+      if (!_searchOpen) return null;
+      return IconButton(
+        onPressed: _collapseSearch,
+        tooltip: '返回',
+        icon: const GlyphIcon(Glyphs.chevronBack, size: 26),
+      );
     }
-    return Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 264),
-              child: HoboCapsule<_SearchMode>(
-                segments: const [
-                  (_SearchMode.feed, '综合'),
-                  (_SearchMode.users, '用户'),
-                  (_SearchMode.topics, '话题'),
+    return HoboBackButton(onPressed: _handleBack);
+  }
+
+  Widget _buildBarTitle() {
+    final fullWidth = MediaQuery.sizeOf(context).width;
+    return AnimatedBuilder(
+      animation: _searchAnim,
+      builder: (context, _) {
+        // 展开 320ms、easeOutCubic：从右侧小胶囊向两侧放大铺满顶栏。
+        final t = Curves.easeOutCubic.transform(
+          _searchAnim.value.clamp(0.0, 1.0),
+        );
+        return SizedBox(
+          height: 48,
+          width: double.infinity,
+          child: OverflowBox(
+            // AppBar 会把带 leading 的标题槽位从 44dp 之后开始；按整屏宽度铺开并
+            // 右对齐，胶囊与搜索框才能以整条顶栏（而不是剩余空档）为基准排版。
+            alignment: Alignment.centerRight,
+            minWidth: fullWidth,
+            maxWidth: fullWidth,
+            child: SizedBox(
+              height: 48,
+              width: fullWidth,
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  if (t < 1)
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: 1 - t,
+                        child: IgnorePointer(
+                          ignoring: t > 0,
+                          child: _buildDiscoverTabSwitcher(),
+                        ),
+                      ),
+                    ),
+                  if (_searchOpen && t > 0)
+                    Positioned.fill(
+                      // 右侧留一点生长余量：左边缘向左推、右边缘也向右略张。
+                      child: Padding(
+                        // 标题现在铺满整条顶栏，展开的搜索框要避开左侧 44dp 返回键。
+                        padding: EdgeInsets.only(
+                          left: 44,
+                          right: (1 - t) * 20,
+                        ),
+                        child: IgnorePointer(
+                          ignoring: t < 1,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: ClipRect(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                widthFactor: t,
+                                child: Transform.scale(
+                                  alignment: Alignment.centerRight,
+                                  scaleX: 0.86 + 0.14 * t,
+                                  scaleY: 0.72 + 0.28 * t,
+                                  child: Opacity(
+                                    opacity: t,
+                                    child: Focus(
+                                      canRequestFocus: t >= 1,
+                                      descendantsAreFocusable: t >= 1,
+                                      child: _buildSearchField(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
-                value: _mode,
-                onChanged: _switchMode,
-                pageController: _pager,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 顶栏左侧的「热搜 / 推荐博文」胶囊，与下方内容页共用一条弹簧。
+  Widget _buildDiscoverTabSwitcher() {
+    return Row(
+      children: [
+        // 与返回键 / 右侧搜索键等宽的占位，保证中间胶囊相对整条顶栏居中。
+        const SizedBox(width: 44),
+        Expanded(
+          child: Align(
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 280),
+              child: HoboCapsule<_DiscoverTab>(
+                key: const ValueKey('discover-tab-capsule'),
+                segments: const [
+                  (_DiscoverTab.posts, '推荐博文'),
+                  (_DiscoverTab.hot, '热搜'),
+                ],
+                value: _discoverTab,
+                onChanged: _switchDiscoverTab,
+                pageController: _discoverPager,
+                height: 38,
               ),
             ),
           ),
         ),
-        Expanded(
-          child: HoboPager(
-            controller: _pager,
-            index: _mode.index,
-            onIndexChanged: (index) => _switchMode(_SearchMode.values[index]),
-            onNeedsPage: _mount,
-            children: [
-              for (final mode in _SearchMode.values)
-                _mounted.contains(mode)
-                    ? _resultsFor(mode)
-                    : const SizedBox.shrink(),
-            ],
+        SizedBox(
+          width: 44,
+          height: 44,
+          child: IconButton(
+            key: const ValueKey('discover-search-button'),
+            onPressed: _expandSearch,
+            tooltip: '搜索',
+            padding: EdgeInsets.zero,
+            icon: const GlyphIcon(Glyphs.search, size: 22),
           ),
         ),
       ],
     );
   }
 
+  Widget _buildSearchField() {
+    return SearchField(
+      key: const ValueKey('discover-search-field'),
+      controller: _input,
+      focusNode: _focus,
+      hintText: '搜索微博、用户、话题',
+      onSubmitted: () => _submit(_input.text),
+      onChanged: (_) {},
+    );
+  }
+
+  /// 顶栏实际高度是 [_toolbarHeight]，不能用 pageTopInset 的默认 72——
+  /// 那多算出来的 16dp 正是发现页正文上方那块空白。
+  double _topInset(BuildContext context) =>
+      MediaQuery.paddingOf(context).top + _toolbarHeight + 8;
+
+  Widget _buildBody() {
+    if (_query.isEmpty) {
+      return _draft.isNotEmpty ? _buildCandidates() : _buildDiscover();
+    }
+    return HoboPager(
+      controller: _pager,
+      index: _mode.index,
+      onIndexChanged: (index) => _switchMode(_SearchMode.values[index]),
+      onNeedsPage: _mount,
+      children: [
+        for (final mode in _SearchMode.values)
+          _mounted.contains(mode)
+              ? _resultsFor(mode)
+              : const SizedBox.shrink(),
+      ],
+    );
+  }
+
   Widget _resultsFor(_SearchMode mode) {
+    final topInset = pageTopInset(context);
     switch (mode) {
       case _SearchMode.feed:
         final feed = _feed;
         if (feed == null) return const SizedBox.shrink();
         return StatusList(
           controller: feed,
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+          padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
+          refreshInset: topInset,
           dockInset: false,
           leading: [
             Padding(
@@ -498,7 +875,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
         return ListView.separated(
           padding: EdgeInsets.fromLTRB(
             16,
-            4,
+            topInset,
             16,
             pageBottomInset(context),
           ),
@@ -646,7 +1023,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
-        pageTopInset(context),
+        _topInset(context),
         16,
         pageBottomInset(context),
       ),
@@ -673,7 +1050,6 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
 
   Widget _buildDiscover() {
     final settings = context.watch<Settings>();
-    final topPad = pageTopInset(context);
     final bottomPad = pageBottomInset(context);
     BlockMatcher matcher = BlockMatcher.empty;
     try {
@@ -682,42 +1058,16 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       matcher = BlockMatcher.empty;
     }
 
-    return Column(
+    // 顶栏胶囊已移到 AppBar，内容区直接铺满；搜索历史只在热搜页自己的列表里。
+    return HoboPager(
+      controller: _discoverPager,
+      index: _discoverTab.index,
+      onIndexChanged: (index) =>
+          _switchDiscoverTab(_DiscoverTab.values[index]),
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, topPad, 16, 0),
-          child: _buildSearchHistory(settings),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 280),
-              child: HoboCapsule<_DiscoverTab>(
-                segments: const [
-                  (_DiscoverTab.posts, '推荐博文'),
-                  (_DiscoverTab.hot, '热搜'),
-                ],
-                value: _discoverTab,
-                onChanged: _switchDiscoverTab,
-                pageController: _discoverPager,
-                height: 38,
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: HoboPager(
-            controller: _discoverPager,
-            index: _discoverTab.index,
-            onIndexChanged: (index) =>
-                _switchDiscoverTab(_DiscoverTab.values[index]),
-            children: [
-              _buildPostsPage(bottomPad),
-              _buildHotPage(settings, matcher, bottomPad),
-            ],
-          ),
-        ),
+        // fork：推荐博文排在热搜前面（与 _DiscoverTab 枚举顺序一致）。
+        _buildPostsPage(bottomPad),
+        _buildHotPage(settings, matcher, bottomPad),
       ],
     );
   }
@@ -728,6 +1078,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     if (history.isEmpty) return const SizedBox.shrink();
     final scheme = context.colorScheme;
     return Column(
+      key: const ValueKey('discover-search-history'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
@@ -743,7 +1094,8 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
                   onTap: () =>
                       setState(() => _historyCollapsed = !_historyCollapsed),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    key: const ValueKey('discover-history-title-padding'),
+                    padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Row(
                       children: [
                         Text(
@@ -793,7 +1145,10 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
             ],
           ),
         ],
-        const SizedBox(height: 10),
+        const SizedBox(
+          key: ValueKey('discover-history-bottom-gap'),
+          height: 4,
+        ),
       ],
     );
   }
@@ -807,6 +1162,16 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
         .where((board) => settings.hotBoards.contains(board))
         .toList();
     final children = <Widget>[];
+    if (settings.searchHistory.isNotEmpty) {
+      children.add(_buildSearchHistory(settings));
+      // 搜索历史与榜单区之间只留 4dp。
+      children.add(
+        const SizedBox(
+          key: ValueKey('discover-history-board-gap'),
+          height: 4,
+        ),
+      );
+    }
     if (boards.isEmpty) {
       children.add(
         const Padding(
@@ -821,32 +1186,43 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
       children.add(
         Row(
           children: [
-            HoboCard(
-              radius: 999,
-              padding: const EdgeInsets.fromLTRB(14, 6, 9, 6),
-              onPressed: () => unawaited(_openHotBoard()),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '热搜榜',
-                    style: AppTextStyle.headline.of(context).copyWith(
-                      fontSize: 15,
-                      color: context.colorScheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(width: 1),
-                  GlyphIcon(
-                    Glyphs.chevronForward,
-                    size: 16,
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
-                ],
+            Expanded(
+              child: SizedBox(
+                height: 40,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: boards.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final board = boards[index];
+                    void onPick() {
+                      if (board == _hotBoard) return;
+                      // 换榜先清空：旧榜的条目停在新胶囊下面会被当成「这榜就这些」。
+                      setState(() {
+                        _hotBoard = board;
+                        _hot = const [];
+                      });
+                      _loadHot();
+                    }
+
+                    if (context.isM3) {
+                      return FilterChip(
+                        label: board.label,
+                        selected: board == _hotBoard,
+                        onSelected: (_) => onPick(),
+                      );
+                    }
+                    return Chip(
+                      label: board.label,
+                      selected: board == _hotBoard,
+                      onPressed: onPick,
+                    );
+                  },
+                ),
               ),
             ),
-            const Spacer(),
             IconButton(
-              onPressed: _loadHot,
+              onPressed: _loadingHot ? null : _loadHot,
               tooltip: '刷新热搜',
               icon: const GlyphIcon(HoboGlyphs.refresh, size: 18),
             ),
@@ -854,45 +1230,14 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
         ),
       );
       children.add(const SizedBox(height: 8));
-      children.add(
-        SizedBox(
-          height: 40,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: boards.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final board = boards[index];
-              void onPick() {
-                setState(() => _hotBoard = board);
-                _loadHot();
-              }
-
-              if (context.isM3) {
-                return FilterChip(
-                  label: board.label,
-                  selected: board == _hotBoard,
-                  onSelected: (_) => onPick(),
-                );
-              }
-              return Chip(
-                label: board.label,
-                selected: board == _hotBoard,
-                onPressed: onPick,
-              );
-            },
-          ),
-        ),
-      );
-      children.add(const SizedBox(height: 10));
-      if (_loadingHot) {
+      if (_loadingHot && _hot.isEmpty) {
         children.add(
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 20),
             child: Center(child: ActivityIndicator(size: 22)),
           ),
         );
-      } else if (_hotError != null) {
+      } else if (_hotError != null && _hot.isEmpty) {
         children.add(
           HoboEmpty(
             title: '热搜加载失败',
@@ -906,9 +1251,7 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
                 for (final item in _hot)
                   if (!matcher.shouldBlockHotItem(item)) item,
               ]
-            : _hot;
-        final cap = _hotExpanded ? 30 : _hotPreviewCount;
-        final shownHot = visibleHot.take(cap).toList();
+              : _hot;
         if (visibleHot.isEmpty) {
           children.add(
             const Padding(
@@ -922,28 +1265,28 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
-                  for (final item in shownHot)
-                    HoboRow(
-                      title: '${item.rank}. ${item.title}',
-                      subtitle: item.label.isEmpty ? null : item.label,
-                      onPressed: () => _submit(item.title),
-                    ),
-                  if (visibleHot.length > _hotPreviewCount)
-                    HoboRow(
-                      title: _hotExpanded
-                          ? '收起热搜'
-                          : '展开更多（共 ${visibleHot.take(30).length} 条）',
-                      leading: GlyphIcon(
-                        _hotExpanded ? HoboGlyphs.top : Glyphs.chevronDown,
-                        size: 16,
-                      ),
-                      onPressed: () =>
-                          setState(() => _hotExpanded = !_hotExpanded),
+                  for (var i = 0; i < visibleHot.length; i++)
+                    HotRankRow(
+                      item: visibleHot[i],
+                      showDivider: i != visibleHot.length - 1,
+                      onPressed: () => _submit(visibleHot[i].title),
                     ),
                 ],
               ),
             ),
           );
+          children.add(const SizedBox(height: 14));
+          children.add(
+            Center(
+              child: Text(
+                '共 ${visibleHot.length} 条 · ${_hotBoard.label} · 下拉刷新',
+                style: AppTextStyle.caption2.of(context).copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          );
+          children.add(const SizedBox(height: 8));
         }
       }
     }
@@ -951,13 +1294,23 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
     return HoboRefresh(
       onRefresh: _loadHot,
       topInset: 0,
-      child: ListView(
-        controller: _hotScroll,
-        physics: const AlwaysScrollableScrollPhysics(
-          parent: ClampingScrollPhysics(),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onHotScroll,
+        child: ListView(
+          key: const ValueKey('discover-hot-list'),
+          controller: _hotScroll,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: ClampingScrollPhysics(),
+          ),
+          // 列表作为内容区第一层：自己避开顶栏，比 pageTopInset 再收紧 4dp。
+          padding: EdgeInsets.fromLTRB(
+            16,
+            _topInset(context) - 4,
+            16,
+            bottomPad,
+          ),
+          children: children,
         ),
-        padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
-        children: children,
       ),
     );
   }
@@ -965,15 +1318,24 @@ class _SearchPageState extends State<SearchPage> with TickerProviderStateMixin {
   Widget _buildPostsPage(double bottomPad) {
     final discoverFeed = _ensureDiscoverFeed(_discoverChannel);
     return StatusList(
+      key: const ValueKey('discover-posts-list'),
       controller: discoverFeed,
       scrollController: _discoverScroll,
+      onScroll: _handleDiscoverScroll,
       onRefresh: _refreshDiscoverFeed,
-      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+      // 列表自身不再算顶栏避让；只保留频道胶囊头一份顶栏留白。
+      padding: EdgeInsets.only(bottom: bottomPad),
       dockInset: false,
       refreshInset: 0,
       headerSliver: SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          key: const ValueKey('discover-posts-channel-header'),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            _topInset(context),
+            16,
+            10,
+          ),
           child: Row(
             children: [
               Expanded(
@@ -1438,40 +1800,39 @@ class _TopicPageState extends State<TopicPage> with TickerProviderStateMixin {
     return HoboPage(
       title: label,
       leading: const HoboBackButton(),
-      body: Column(
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: HoboCapsule<TopicChannel>(
+            segments: [for (final channel in _channels) (channel, channel.label)],
+            value: _channel,
+            onChanged: _selectChannel,
+            pageController: _pager,
+          ),
+        ),
+      ),
+      body: HoboPager(
+        controller: _pager,
+        index: _channels.indexOf(_channel),
+        onIndexChanged: (index) => _selectChannel(_channels[index]),
+        onNeedsPage: _mount,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 8),
-            child: HoboCapsule<TopicChannel>(
-              segments: [for (final channel in _channels) (channel, channel.label)],
-              value: _channel,
-              onChanged: _selectChannel,
-              pageController: _pager,
-            ),
-          ),
-          Expanded(
-            child: HoboPager(
-              controller: _pager,
-              index: _channels.indexOf(_channel),
-              onIndexChanged: (index) => _selectChannel(_channels[index]),
-              onNeedsPage: _mount,
-              children: [
-                for (final channel in _channels)
-                  _mounted.contains(channel)
-                      ? _listFor(channel)
-                      : const SizedBox.shrink(),
-              ],
-            ),
-          ),
+          for (final channel in _channels)
+            _mounted.contains(channel)
+                ? _listFor(channel)
+                : const SizedBox.shrink(),
         ],
       ),
     );
   }
 
   Widget _listFor(TopicChannel channel) {
+    final topInset = pageTopInset(context);
     return StatusList(
       controller: _feedFor(channel),
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
+      refreshInset: topInset,
       dockInset: false,
       emptyTitle: '这个话题还没有内容',
       onOpenStatus: (status) => openStatus(context, status),

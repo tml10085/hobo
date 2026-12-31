@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hobo/ui/widgets/capsule.dart';
@@ -200,6 +201,40 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(selected, 1);
+    });
+
+    testWidgets('labelStyle 覆盖默认标签样式，窄条场景可调小字号', (tester) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(360, 600)),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(
+              child: SizedBox(
+                width: 200,
+                height: 40,
+                child: HoboCapsule<int>(
+                  segments: const [(0, '纸白'), (1, '跟随'), (2, '深色')],
+                  value: 0,
+                  labelStyle: const TextStyle(fontSize: 13),
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      for (final label in ['纸白', '跟随', '深色']) {
+        final text = tester.widget<Text>(find.text(label));
+        expect(text.style?.fontSize, 13, reason: '$label 应使用传入的字号');
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(label),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+      }
+      expect(tester.takeException(), isNull);
     });
   });
 }

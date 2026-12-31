@@ -13,6 +13,7 @@ import 'package:hobo/ui/pages/feed_page.dart';
 import 'package:hobo/ui/pages/settings_page.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:hobo/ui/widgets/common.dart';
+import 'package:hobo/ui/widgets/pager.dart';
 import 'package:hobo/ui/widgets/status_card.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -81,6 +82,7 @@ void main() {
   test('栏目展示方式与微博展示风格默认与持久化', () async {
     expect(settings.feedTabLayout, FeedTabLayout.folded);
     expect(settings.statusDisplayStyle, StatusDisplayStyle.card);
+    expect(settings.statusColorsMonet, isTrue);
     expect(FeedTabLayout.fromKey('folded'), FeedTabLayout.folded);
     expect(StatusDisplayStyle.fromKey('flat'), StatusDisplayStyle.flat);
     expect(FeedTabLayout.fromKey('unknown'), FeedTabLayout.flat);
@@ -88,12 +90,65 @@ void main() {
 
     settings
       ..applyFeedTabLayout(FeedTabLayout.folded)
-      ..applyStatusDisplayStyle(StatusDisplayStyle.flat);
+      ..applyStatusDisplayStyle(StatusDisplayStyle.flat)
+      ..applyStatusColorsMonet(false);
     final reloaded = Settings(await SharedPreferences.getInstance());
     expect(reloaded.feedTabLayout, FeedTabLayout.folded);
     expect(reloaded.statusDisplayStyle, StatusDisplayStyle.flat);
+    expect(reloaded.statusColorsMonet, isFalse);
     expect(reloaded.foldedFeedTabs, isTrue);
     expect(reloaded.flatStatusStyle, isTrue);
+  });
+
+  test('顶栏固定按钮默认全部显示，可保存顺序与增删并去重', () async {
+    expect(settings.feedTopBarButtons, FeedTopBarButton.values);
+    expect(FeedTopBarButton.fromKey('search'), FeedTopBarButton.search);
+    expect(FeedTopBarButton.fromKey('unknown'), isNull);
+
+    settings.applyFeedTopBarButtons([
+      FeedTopBarButton.search,
+      FeedTopBarButton.settings,
+      FeedTopBarButton.search,
+    ]);
+    final reloaded = Settings(await SharedPreferences.getInstance());
+    expect(reloaded.feedTopBarButtons, [
+      FeedTopBarButton.search,
+      FeedTopBarButton.settings,
+    ]);
+
+    settings.applyFeedTopBarButtons([
+      FeedTopBarButton.history,
+      FeedTopBarButton.search,
+      FeedTopBarButton.settings,
+    ]);
+    expect(Settings(await SharedPreferences.getInstance()).feedTopBarButtons, [
+      FeedTopBarButton.history,
+      FeedTopBarButton.search,
+      FeedTopBarButton.settings,
+    ]);
+
+    // 空列表等同恢复默认全部显示。
+    settings.applyFeedTopBarButtons(const []);
+    expect(settings.feedTopBarButtons, FeedTopBarButton.values);
+  });
+
+  test('顶栏按钮配置里的未知 key / 空配置回退默认', () async {
+    SharedPreferences.setMockInitialValues({
+      'feed_topbar_buttons': ['settings', 'unknown', 'settings', 'search'],
+    });
+    final prefs = await SharedPreferences.getInstance();
+    expect(Settings(prefs).feedTopBarButtons, [
+      FeedTopBarButton.settings,
+      FeedTopBarButton.search,
+    ]);
+
+    SharedPreferences.setMockInitialValues({
+      'feed_topbar_buttons': ['unknown'],
+    });
+    expect(
+      Settings(await SharedPreferences.getInstance()).feedTopBarButtons,
+      FeedTopBarButton.values,
+    );
   });
 
   test('升级到 build 49 后首次启动强制折叠，之后仍可切回平铺', () async {
@@ -130,6 +185,9 @@ void main() {
     expect(find.text('微博页栏目'), findsOneWidget);
     expect(find.text('栏目展示方式'), findsOneWidget);
     expect(find.text('微博展示风格'), findsOneWidget);
+    expect(find.text('顶栏固定按钮'), findsOneWidget);
+    expect(find.text('微博底色跟随 Monet'), findsOneWidget);
+    expect(find.text('逆序浏览'), findsOneWidget);
 
     HoboRow rowOf(String title) => tester.widget<HoboRow>(
       find.ancestor(
@@ -153,6 +211,63 @@ void main() {
     await tester.tap(find.text('扁平').last);
     await tester.pumpAndSettle();
     expect(settings.statusDisplayStyle, StatusDisplayStyle.flat);
+
+    rowOf('顶栏固定按钮').onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('顶栏固定按钮（可拖动排序）'), findsOneWidget);
+    // 取消勾选「设置」，保存后只剩其余 4 个按钮。
+    await tester.tap(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('设置'),
+              matching: find.byType(HoboRow),
+            )
+            .last,
+        matching: find.byType(Checkbox),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(settings.feedTopBarButtons, [
+      FeedTopBarButton.superTopic,
+      FeedTopBarButton.history,
+      FeedTopBarButton.favorites,
+      FeedTopBarButton.search,
+    ]);
+
+    final monetSwitch = tester.widget<Switch>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('微博底色跟随 Monet'),
+              matching: find.byType(HoboRow),
+            )
+            .first,
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(monetSwitch.value, isTrue);
+    monetSwitch.onChanged!(false);
+    await tester.pumpAndSettle();
+    expect(settings.statusColorsMonet, isFalse);
+
+    final reverseSwitch = tester.widget<Switch>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('逆序浏览'),
+              matching: find.byType(HoboRow),
+            )
+            .first,
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(reverseSwitch.value, isFalse);
+    reverseSwitch.onChanged!(true);
+    await tester.pumpAndSettle();
+    expect(settings.reverseBrowse, isTrue);
   });
 
   testWidgets('扁平风格下微博卡片无底色无边框，卡片风格保持原样', (tester) async {
@@ -321,6 +436,125 @@ void main() {
       }
       expect(find.text('发微博'), findsNothing);
     }
+  });
+
+  testWidgets('折叠模式顶栏有空位时补位更多栏目，隐藏顶栏按钮后补位更多', (tester) async {
+    settings
+      ..applyVisibleFeedTabs(['follow', 'recommend', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+
+    Future<int> visibleCount(double width) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _host(settings, store, tags, repo, const FeedPage()),
+      );
+      await tester.pumpAndSettle();
+      return find
+          .byWidgetPredicate(
+            (widget) =>
+                widget.key is ValueKey<String> &&
+                ((widget.key as ValueKey<String>).value == 'feed-tab-current' ||
+                    (widget.key as ValueKey<String>).value.startsWith(
+                      'feed-tab-next',
+                    )),
+          )
+          .evaluate()
+          .length;
+    }
+
+    // 窄屏仍保持原有行为：只保留当前 + 下一个。
+    expect(await visibleCount(360), 2);
+    // 宽屏有空位时自动补入更多后续栏目。
+    expect(await visibleCount(800), greaterThan(2));
+
+    // 隐藏掉大部分顶栏按钮后，同一宽度下能补入的栏目更多。
+    settings.applyFeedTopBarButtons([FeedTopBarButton.settings]);
+    expect(await visibleCount(360), greaterThan(2));
+
+    // 点补位出来的第三个胶囊能切到对应栏目。
+    await tester.tap(find.byKey(const ValueKey('feed-tab-next-2')));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, isNot('recommend'));
+  });
+
+  testWidgets('首页顶栏按设置顺序渲染按钮，隐藏的按钮不再出现', (tester) async {
+    settings.applyFeedTopBarButtons([
+      FeedTopBarButton.settings,
+      FeedTopBarButton.search,
+      FeedTopBarButton.superTopic,
+    ]);
+    await tester.pumpWidget(
+      _host(settings, store, tags, repo, const FeedPage()),
+    );
+    await tester.pumpAndSettle();
+
+    final settingsRect = tester.getRect(find.byTooltip('设置'));
+    final searchRect = tester.getRect(find.byTooltip('搜索'));
+    final superTopicRect = tester.getRect(find.byTooltip('超话'));
+    expect(settingsRect.left, lessThan(searchRect.left));
+    expect(searchRect.left, lessThan(superTopicRect.left));
+    expect(find.byTooltip('浏览历史'), findsNothing);
+    expect(find.byTooltip('收藏'), findsNothing);
+
+    // 改回默认后按钮恢复完整。
+    settings.applyFeedTopBarButtons(const []);
+    await tester.pumpWidget(
+      _host(settings, store, tags, repo, const FeedPage()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('浏览历史'), findsOneWidget);
+    expect(find.byTooltip('收藏'), findsOneWidget);
+    expect(find.byTooltip('设置'), findsOneWidget);
+  });
+
+  testWidgets('开着「左右滑动切换底栏页面」时栏目不循环，首栏往右滑不绕到末栏', (tester) async {
+    settings
+      ..applySwipeBetweenTabs(true)
+      ..applyVisibleFeedTabs(['recommend', 'special', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+    await tester.pumpWidget(
+      _host(settings, store, tags, repo, const FeedPage()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(HoboPager), const Offset(400, 0));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'recommend');
+
+    await tester.drag(find.byType(HoboPager), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'special');
+  });
+
+  testWidgets('关掉「左右滑动切换底栏页面」时信息流左右滑在栏目首尾之间循环切换', (tester) async {
+    settings
+      ..applySwipeBetweenTabs(false)
+      // 游客会从「关注」自动落到「推荐」；用推荐做首栏验证首尾循环。
+      ..applyVisibleFeedTabs(['recommend', 'special', 'favorites', 'nearby'])
+      ..applyFeedTab(const FeedTabSelection(FeedTabItem.recommend))
+      ..applyFeedTabKey('recommend')
+      ..applyFeedTabLayout(FeedTabLayout.folded);
+    await tester.pumpWidget(
+      _host(settings, store, tags, repo, const FeedPage()),
+    );
+    await tester.pumpAndSettle();
+
+    // 第一栏往右滑：绕到最后一栏。
+    await tester.drag(find.byType(HoboPager), const Offset(400, 0));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'nearby');
+
+    // 最后一栏往左滑：绕回第一栏。
+    await tester.drag(find.byType(HoboPager), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(settings.feedTabKey, 'recommend');
   });
 
   testWidgets('列表页转发评论点赞操作栏行高小于详情页', (tester) async {

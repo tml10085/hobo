@@ -143,6 +143,7 @@ class HoboCapsule<T> extends StatefulWidget {
     this.minSegmentWidth = 64.0,
     this.segmentHorizontalPadding = 28.0,
     this.padding = const EdgeInsets.all(4),
+    this.labelStyle,
   });
 
   /// 轨道内边距（滑块与文字都在这层里面）。
@@ -197,6 +198,11 @@ class HoboCapsule<T> extends StatefulWidget {
 
   final EdgeInsets padding;
 
+  /// 标签文字样式；不传时用 `AppTextStyle.subheadline`。
+  ///
+  /// 窄条场景（例如底栏并排两枚胶囊）可在这里调小字号，避免文案被省略。
+  final TextStyle? labelStyle;
+
   @override
   State<HoboCapsule<T>> createState() => _HoboCapsuleState<T>();
 }
@@ -219,7 +225,19 @@ class _HoboCapsuleState<T> extends State<HoboCapsule<T>>
   HoboPagerController? get _pageController => widget.pageController;
 
   /// 当前连续页位置：绑定页面时读页面弹簧，否则读自己的位移弹簧。
-  double get _page => _pageController?.page ?? _pos.value;
+  double get _page {
+    final controller = _pageController;
+    if (controller == null) return _pos.value;
+    final raw = controller.page;
+    // 循环模式下页面滑过首尾时短暂处于虚拟页（-1 / count）：换算到离当前
+    // 选中段最近的那一圈，滑块才能跟着高亮连续落到正确的一端。
+    if (controller.loop && widget.segments.length > 1) {
+      final count = widget.segments.length;
+      final target = _selectedIndex.toDouble();
+      return raw + ((target - raw) / count).round() * count;
+    }
+    return raw;
+  }
 
   int get _selectedIndex {
     final index = widget.segments.indexWhere((s) => s.$1 == widget.value);
@@ -565,7 +583,7 @@ class _HoboCapsuleState<T> extends State<HoboCapsule<T>>
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final baseStyle = AppTextStyle.subheadline.of(context);
+    final baseStyle = widget.labelStyle ?? AppTextStyle.subheadline.of(context);
     final animation = Listenable.merge([
       _pos,
       _jelly,

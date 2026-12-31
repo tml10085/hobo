@@ -8,7 +8,7 @@ import '../../data/settings.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 
-/// 互动与习惯：点赞确认、收藏同步、底栏「我」头像/切号、剪贴板检测与本地关注取数账号。
+/// 互动与习惯：点赞确认、收藏同步、长按切号、剪贴板检测与本地关注取数账号。
 class SettingsInteractionPage extends StatelessWidget {
   const SettingsInteractionPage({super.key});
 
@@ -83,14 +83,6 @@ class SettingsInteractionPage extends StatelessWidget {
           HoboSection(
             title: '快捷与账号',
             children: [
-              HoboRow(
-                title: '底栏「我」显示头像',
-                leading: const GlyphIcon(HoboGlyphs.person, size: 20),
-                trailing: Switch(
-                  value: settings.profileTabAvatar,
-                  onChanged: settings.applyProfileTabAvatar,
-                ),
-              ),
               HoboRow(
                 title: '长按「我」快捷切号',
                 leading: const GlyphIcon(HoboGlyphs.people, size: 20),

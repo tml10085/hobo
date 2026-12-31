@@ -5,10 +5,13 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../data/custom_images.dart';
 import '../../data/models.dart';
+import '../../data/settings.dart';
 import 'author_remark.dart';
+import 'common.dart' show hoboBarGlassStyle;
 import 'image_origin.dart';
 import 'remote_image.dart';
 import 'sex_badge.dart';
@@ -341,16 +344,18 @@ class _ProfileHeaderView extends StatelessWidget {
                 ),
               ),
             ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: barBottom,
-            child: ColoredBox(
-              color: surface.withValues(alpha: m.barFill),
-              child: const SizedBox.expand(),
+          if (m.barFill > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: barBottom,
+              child: _CollapsedBarBackdrop(
+                fill: m.barFill,
+                fallbackColor: surface,
+                isM3: isM3,
+              ),
             ),
-          ),
           if (m.barFill > 0)
             Positioned(
               left: 0,
@@ -487,6 +492,78 @@ class _ProfileHeaderView extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _CollapsedBarBackdrop extends StatelessWidget {
+  const _CollapsedBarBackdrop({
+    required this.fill,
+    required this.fallbackColor,
+    required this.isM3,
+  });
+
+  final double fill;
+  final Color fallbackColor;
+  final bool isM3;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    if (!isM3 && LiquidGlassScope.of(context)) {
+      DockGlassPreset dockGlassStyle = DockGlassPreset.prism;
+      double dockFrostAmount = defaultDockFrostAmount;
+      double dockRefractionAmount = defaultDockRefractionAmount;
+      bool topBarGlassEdge = false;
+      bool glassEnabled = true;
+      try {
+        final prefs = context.select<
+          Settings,
+          ({
+            bool blurEffects,
+            LiquidGlassLevel liquidGlass,
+            DockGlassPreset dockGlassStyle,
+            double dockFrostAmount,
+            double dockRefractionAmount,
+            bool topBarGlassEdge,
+          })
+        >(
+          (s) => (
+            blurEffects: s.blurEffects,
+            liquidGlass: s.liquidGlass,
+            dockGlassStyle: s.dockGlassStyle,
+            dockFrostAmount: s.dockFrostAmount,
+            dockRefractionAmount: s.dockRefractionAmount,
+            topBarGlassEdge: s.topBarGlassEdge,
+          ),
+        );
+        dockGlassStyle = prefs.dockGlassStyle;
+        dockFrostAmount = prefs.dockFrostAmount;
+        dockRefractionAmount = prefs.dockRefractionAmount;
+        topBarGlassEdge = prefs.topBarGlassEdge;
+        glassEnabled =
+            prefs.blurEffects && prefs.liquidGlass != LiquidGlassLevel.off;
+      } on ProviderNotFoundException {
+        // 独立组件预览或单测未挂 Settings 时沿用默认磨砂玻璃。
+      }
+      if (glassEnabled) {
+        final style = hoboBarGlassStyle(
+          scheme,
+          dockGlassStyle: dockGlassStyle,
+          dockFrostAmount: dockFrostAmount,
+          dockRefractionAmount: dockRefractionAmount,
+          topBarGlassEdge: topBarGlassEdge,
+        ).scale(fill);
+        return LiquidGlass(
+          style: style,
+          borderRadius: BorderRadius.zero,
+          child: const SizedBox.expand(),
+        );
+      }
+    }
+    return ColoredBox(
+      color: fallbackColor.withValues(alpha: fill),
+      child: const SizedBox.expand(),
     );
   }
 }

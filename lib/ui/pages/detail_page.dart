@@ -13,7 +13,7 @@ import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../../data/translator.dart';
 import '../routes.dart';
-import '../theme.dart' show formatCount;
+import '../theme.dart' show formatCount, statusSurface;
 import '../widgets/capsule.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
@@ -161,7 +161,11 @@ class _DetailPageState extends State<DetailPage> {
       setState(() => _translatedStatus = result);
     } on Object catch (e) {
       if (mounted) {
-        showHoboToast(context, '翻译失败：$e（可在设置里配置翻译引擎）', level: BannerLevel.warning);
+        showHoboToast(
+          context,
+          '翻译失败：$e（可在设置里配置翻译引擎）',
+          level: BannerLevel.warning,
+        );
       }
     } finally {
       if (mounted) setState(() => _translatingStatus = false);
@@ -238,6 +242,7 @@ class _DetailPageState extends State<DetailPage> {
           statusId: widget.statusId,
           mid: _status?.mid ?? widget.mid,
           comment: root,
+          status: _status,
           authorId: _status?.user?.id ?? '',
           focusReplyId: widget.focusCommentId,
         );
@@ -278,8 +283,7 @@ class _DetailPageState extends State<DetailPage> {
     final target = (reveal - topChrome)
         .clamp(position.minScrollExtent, position.maxScrollExtent)
         .toDouble();
-    final reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     unawaited(
       position.animateTo(
         target,
@@ -739,12 +743,12 @@ class _DetailPageState extends State<DetailPage> {
       floatingActionButton: status != null
           ? ValueListenableBuilder<bool>(
               valueListenable: _fabExtended,
-              builder: (_, extended, _) => FloatingActionButton.extended(
+              builder: (_, extended, _) => HoboGlassFab(
                 onPressed: _comment,
+                label: const Text('评论'),
                 extended: extended,
                 tooltip: '评论',
                 icon: const GlyphIcon(HoboGlyphs.comment, size: 22),
-                label: const Text('评论'),
               ),
             )
           : null,
@@ -763,27 +767,25 @@ class _DetailPageState extends State<DetailPage> {
       return HoboEmpty(
         title: _error ?? '微博不见了',
         message: '可能已经被删除或仅自己可见',
-        action: TextButton(
-          onPressed: _loadStatus,
-          child: const Text('重试'),
-        ),
+        action: TextButton(onPressed: _loadStatus, child: const Text('重试')),
       );
     }
-    final (:commentStyle, :commentSpacing, :flatStatus) = context.select<
-      Settings,
-      ({
-        CommentStyle commentStyle,
-        double commentSpacing,
-        bool flatStatus,
-      })
-    >(
-      (s) => (
-        commentStyle: s.commentStyle,
-        commentSpacing: s.commentSpacing,
-        flatStatus: s.flatStatusStyle,
-      ),
-    );
-    final side = flatStatus ? 10.0 : 16.0;
+    final (:commentStyle, :commentSpacing, :monetColors) = context
+        .select<
+          Settings,
+          ({
+            CommentStyle commentStyle,
+            double commentSpacing,
+            bool monetColors,
+          })
+        >(
+          (s) => (
+            commentStyle: s.commentStyle,
+            commentSpacing: s.commentSpacing,
+            monetColors: s.statusColorsMonet,
+          ),
+        );
+    final side = statusSideOf(context);
     final padding = EdgeInsets.fromLTRB(side, pageTopInset(context), side, 24);
     BlockMatcher matcher = BlockMatcher.empty;
     try {
@@ -845,18 +847,22 @@ class _DetailPageState extends State<DetailPage> {
                         text: status.editCount > 0
                             ? '已编辑 ${status.editCount} 次'
                             : '已编辑',
-                        style: AppTextStyle.footnote.of(context).copyWith(
-                          fontSize: 13.5,
-                          color: context.colorScheme.onSurface,
-                        ),
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(
+                              fontSize: 13.5,
+                              color: context.colorScheme.onSurface,
+                            ),
                       ),
                       TextSpan(
                         text: ' · 查看编辑历史',
-                        style: AppTextStyle.footnote.of(context).copyWith(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: context.colorScheme.primary,
-                        ),
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: context.colorScheme.primary,
+                            ),
                       ),
                     ],
                   ),
@@ -914,17 +920,16 @@ class _DetailPageState extends State<DetailPage> {
           children: [
             Text(
               switch (_tab) {
-                _DetailTab.comments =>
-                  '共 ${formatCount(status.comments)} 条评论',
-                _DetailTab.reposts =>
-                  '共 ${formatCount(status.reposts)} 条转发',
-                _DetailTab.likes =>
-                  '共 ${formatCount(status.attitudes)} 个赞',
+                _DetailTab.comments => '共 ${formatCount(status.comments)} 条评论',
+                _DetailTab.reposts => '共 ${formatCount(status.reposts)} 条转发',
+                _DetailTab.likes => '共 ${formatCount(status.attitudes)} 个赞',
               },
-              style: AppTextStyle.footnote.of(context).copyWith(
-                fontSize: 12.5,
-                color: context.colorScheme.onSurfaceVariant,
-              ),
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(
+                    fontSize: 12.5,
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
             ),
             const Spacer(),
             if (_tab == _DetailTab.comments) ...[
@@ -971,10 +976,12 @@ class _DetailPageState extends State<DetailPage> {
                           children: [
                             Text(
                               _sort == CommentSort.hot ? '按热度' : '按时间',
-                              style: AppTextStyle.footnote.of(context).copyWith(
-                                fontSize: 13,
-                                color: context.colorScheme.onSurfaceVariant,
-                              ),
+                              style: AppTextStyle.footnote
+                                  .of(context)
+                                  .copyWith(
+                                    fontSize: 13,
+                                    color: context.colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                             const SizedBox(width: 4),
                             GlyphIcon(
@@ -1065,6 +1072,8 @@ class _DetailPageState extends State<DetailPage> {
           onReply: () => _reply(comment),
           isOwn: isOwn,
           onDelete: isOwn ? () => _deleteComment(comment) : null,
+          status: status,
+          statusId: status.id,
         ),
         // 「查看全部 N 条回复」展开这一层的全部回复。
         onOpenReplies: () => openReplies(
@@ -1072,12 +1081,13 @@ class _DetailPageState extends State<DetailPage> {
           statusId: status.id,
           mid: status.mid,
           comment: comment,
+          status: status,
           authorId: status.user?.id ?? '',
         ),
       );
     }
 
-    return HoboRefresh(
+    final body = HoboRefresh(
       onRefresh: _loadAll,
       topInset: padding.top,
       child: CustomScrollView(
@@ -1116,9 +1126,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: Center(
                     child: Text(
                       _comments.isEmpty ? '还没有评论' : '评论已被屏蔽规则隐藏',
-                      style: AppTextStyle.footnote.of(context).copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(
+                            color: context.colorScheme.onSurfaceVariant,
+                          ),
                     ),
                   ),
                 ),
@@ -1152,9 +1164,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: _end
                       ? Text(
                           '没有更多评论了',
-                          style: AppTextStyle.caption1.of(context).copyWith(
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
                         )
                       : TextButton(
                           onPressed: _loadingMore
@@ -1181,9 +1195,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: Center(
                     child: Text(
                       _repostsError ?? '还没有转发',
-                      style: AppTextStyle.footnote.of(context).copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(
+                            color: context.colorScheme.onSurfaceVariant,
+                          ),
                     ),
                   ),
                 ),
@@ -1272,9 +1288,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: _repostsEnd
                       ? Text(
                           '没有更多转发了',
-                          style: AppTextStyle.caption1.of(context).copyWith(
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
                         )
                       : TextButton(
                           onPressed: _loadingReposts
@@ -1301,9 +1319,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: Center(
                     child: Text(
                       _likesError ?? '还没有人点赞',
-                      style: AppTextStyle.footnote.of(context).copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(
+                            color: context.colorScheme.onSurfaceVariant,
+                          ),
                     ),
                   ),
                 ),
@@ -1323,7 +1343,9 @@ class _DetailPageState extends State<DetailPage> {
                           horizontal: 12,
                           vertical: 10,
                         ),
-                        onPressed: u == null ? null : () => openUser(context, u),
+                        onPressed: u == null
+                            ? null
+                            : () => openUser(context, u),
                         child: Row(
                           children: [
                             Avatar(url: u?.avatar ?? '', size: 34),
@@ -1374,9 +1396,11 @@ class _DetailPageState extends State<DetailPage> {
                   child: _likesEnd
                       ? Text(
                           '没有更多点赞了',
-                          style: AppTextStyle.caption1.of(context).copyWith(
-                            color: context.colorScheme.onSurfaceVariant,
-                          ),
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
                         )
                       : TextButton(
                           onPressed: _loadingLikes
@@ -1396,6 +1420,21 @@ class _DetailPageState extends State<DetailPage> {
           ),
         ],
       ),
+    );
+    // 两种微博展示风格都用同一层 Monet 底色，卡片模式不再退回中性页面底。
+    // 设置里关掉「微博底色跟随 Monet」后恢复中性页面底，不再额外铺层。
+    final base = SurfaceLevel.page.colorOf(
+      context.colorScheme,
+      m3: context.isM3,
+    );
+    final surface = monetColors
+        ? statusSurface(context.colorScheme, isM3: context.isM3)
+        : base;
+    // 纯黑 / 单色主题与背景图半透明模式不额外铺层，避免多实一层盖住底图。
+    if (surface == base) return body;
+    return ColoredBox(
+      color: surface,
+      child: body,
     );
   }
 

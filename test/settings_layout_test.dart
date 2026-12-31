@@ -88,7 +88,40 @@ void main() {
       searchSettingsIndex('gx').map((e) => e.title),
       contains('应用更新'),
     );
+    expect(
+      searchSettingsIndex('ds').map((e) => e.title),
+      contains('微博底色跟随 Monet'),
+    );
+    expect(
+      searchSettingsIndex('顶栏按钮').map((e) => e.title),
+      contains('顶栏固定按钮'),
+    );
+    expect(
+      searchSettingsIndex('fab').map((e) => e.title),
+      contains('显示发帖悬浮按钮'),
+    );
+    expect(
+      searchSettingsIndex('发帖').map((e) => e.title),
+      contains('显示发帖悬浮按钮'),
+    );
     expect(searchSettingsIndex('   '), isEmpty);
+  });
+
+  test('发帖悬浮按钮默认开启，切换后落盘并在冷启动后读回', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = Settings(prefs);
+    expect(settings.showComposeFab, isTrue);
+
+    settings.applyShowComposeFab(false);
+    expect(settings.showComposeFab, isFalse);
+    expect(prefs.getBool('show_compose_fab'), isFalse);
+    expect(Settings(prefs).showComposeFab, isFalse);
+
+    settings.applyShowComposeFab(true);
+    expect(settings.showComposeFab, isTrue);
+    expect(prefs.getBool('show_compose_fab'), isTrue);
+    expect(Settings(prefs).showComposeFab, isTrue);
   });
 
   testWidgets('一级设置页瘦身为账号卡 + 4 组 13 行，且支持搜索直达二级页', (tester) async {
@@ -158,6 +191,18 @@ void main() {
     expect(find.byType(SettingsLayoutPage), findsOneWidget);
     expect(find.text('平板模式'), findsOneWidget);
     expect(find.text('底栏样式'), findsOneWidget);
+    expect(find.text('显示发帖悬浮按钮'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('显示发帖悬浮按钮'),
+          matching: find.byType(HoboRow),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(settings.showComposeFab, isFalse);
     await tester.scrollUntilVisible(
       find.text('退出前二次确认'),
       200,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hobo/data/video_device_control.dart';
@@ -160,6 +162,49 @@ void main() {
       expect(calls[4].arguments, {'value': 1.0});
       expect(calls[7].arguments, {'value': 0.0});
       expect(calls[8].arguments, {'value': 1.0});
+    });
+
+    test('withGlVideoTexture 只在初始化期间打开回退并按租约计数', () async {
+      final gate = Completer<void>();
+      final first = VideoDeviceControl.withGlVideoTexture(() async {
+        await gate.future;
+        return 'a';
+      });
+      final second = VideoDeviceControl.withGlVideoTexture(() async => 'b');
+
+      expect(await second, 'b');
+      // 第一段还在初始化：回退必须保持开启，不能因为第二段先结束就关掉。
+      expect(
+        calls.where((c) => c.method == 'setGlVideoTexture').map((c) => c.arguments).toList(),
+        [
+          {'enabled': true},
+        ],
+      );
+      gate.complete();
+      expect(await first, 'a');
+      expect(
+        calls.where((c) => c.method == 'setGlVideoTexture').map((c) => c.arguments).toList(),
+        [
+          {'enabled': true},
+          {'enabled': false},
+        ],
+      );
+    });
+
+    test('withGlVideoTexture 在初始化抛错后仍关闭回退', () async {
+      await expectLater(
+        VideoDeviceControl.withGlVideoTexture<void>(
+          () async => throw StateError('boom'),
+        ),
+        throwsStateError,
+      );
+      expect(
+        calls.where((c) => c.method == 'setGlVideoTexture').map((c) => c.arguments).toList(),
+        [
+          {'enabled': true},
+          {'enabled': false},
+        ],
+      );
     });
   });
 }

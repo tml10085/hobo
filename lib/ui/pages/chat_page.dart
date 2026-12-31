@@ -44,7 +44,7 @@ class ChatPage extends StatefulWidget {
 }
 
 class _ChatPageState extends State<ChatPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, KeyboardHeightCapture<ChatPage> {
   final List<ChatMessage> _messages = [];
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
@@ -161,7 +161,9 @@ class _ChatPageState extends State<ChatPage>
       if (widget.initialDraft.isNotEmpty) {
         _input.value = TextEditingValue(
           text: widget.initialDraft,
-          selection: TextSelection.collapsed(offset: widget.initialDraft.length),
+          selection: TextSelection.collapsed(
+            offset: widget.initialDraft.length,
+          ),
         );
       } else {
         final draft = store.draftForKey(_draftKey);
@@ -343,9 +345,7 @@ class _ChatPageState extends State<ChatPage>
         if (!mounted) return;
         showHoboToast(
           context,
-          picked.length == 1
-              ? '正在上传图片…'
-              : '正在发送图片 ${i + 1}/${picked.length}…',
+          picked.length == 1 ? '正在上传图片…' : '正在发送图片 ${i + 1}/${picked.length}…',
         );
         final fids = await repo.uploadChatImage(
           widget.uid,
@@ -458,9 +458,7 @@ class _ChatPageState extends State<ChatPage>
     }
     if (visible.isEmpty) {
       return HoboEmpty(
-        title: query.isNotEmpty
-            ? '没有找到匹配的消息'
-            : (_error ?? '还没有消息'),
+        title: query.isNotEmpty ? '没有找到匹配的消息' : (_error ?? '还没有消息'),
         message: query.isNotEmpty
             ? '已搜索本地缓存与已加载的 ${_messages.length} 条记录'
             : (_error == null ? '打个招呼吧' : '稍后再试'),
@@ -483,12 +481,7 @@ class _ChatPageState extends State<ChatPage>
       },
       child: ListView.builder(
         reverse: true,
-        padding: EdgeInsets.fromLTRB(
-          16,
-          pageTopInset(context),
-          16,
-          12,
-        ),
+        padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 12),
         itemCount: visible.length + 1,
         itemBuilder: (context, index) {
           if (index >= visible.length) {
@@ -611,12 +604,7 @@ class _ChatPageState extends State<ChatPage>
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: EdgeInsets.fromLTRB(
-            8,
-            8,
-            8,
-            _showEmoji ? 6 : 8 + bottom,
-          ),
+          padding: EdgeInsets.fromLTRB(8, 8, 8, _showEmoji ? 6 : 8 + bottom),
           color: scheme.surface,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -628,9 +616,9 @@ class _ChatPageState extends State<ChatPage>
               ),
               IconButton(
                 onPressed: () => _setEmoji(!_showEmoji),
-                tooltip: '表情',
+                tooltip: _showEmoji ? '键盘' : '表情',
                 icon: GlyphIcon(
-                  HoboGlyphs.emoji,
+                  _showEmoji ? HoboGlyphs.keyboard : HoboGlyphs.emoji,
                   size: 22,
                   color: _showEmoji ? scheme.primary : scheme.onSurfaceVariant,
                 ),
@@ -675,7 +663,7 @@ class _ChatPageState extends State<ChatPage>
           sizeFactor: _emojiCurve,
           alignment: Alignment.topCenter,
           child: WeiboEmojiPanel(
-            height: 228,
+            height: emojiPanelHeight(228, bottom),
             bottomPadding: bottom,
             onSelect: (phrase) => insertTextAtCursor(_input, phrase),
           ),
@@ -719,10 +707,12 @@ class _Bubble extends StatelessWidget {
             // 系统提示也可能带标签，私信正文里的表情是 `<img alt="[可爱]">`。
             chatPlainText(message.text),
             textAlign: TextAlign.center,
-            style: AppTextStyle.caption1.of(context).copyWith(
-              fontSize: 11,
-              color: context.colorScheme.onSurfaceVariant,
-            ),
+            style: AppTextStyle.caption1
+                .of(context)
+                .copyWith(
+                  fontSize: 11,
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
           ),
         ),
       );
@@ -794,11 +784,7 @@ class _Bubble extends StatelessWidget {
               if (message.voiceUrl.isNotEmpty) {
                 openVideo(
                   context,
-                  VideoInfo(
-                    title: '语音消息',
-                    cover: '',
-                    url: message.voiceUrl,
-                  ),
+                  VideoInfo(title: '语音消息', cover: '', url: message.voiceUrl),
                 );
               }
             },
@@ -826,12 +812,14 @@ class _Bubble extends StatelessWidget {
                     message.voiceDuration > 0
                         ? '${message.voiceDuration}" 语音消息'
                         : '语音消息',
-                    style: AppTextStyle.body.of(context).copyWith(
-                      fontSize: 13.5,
-                      color: mine
-                          ? context.colorScheme.onPrimary
-                          : context.colorScheme.onSurface,
-                    ),
+                    style: AppTextStyle.body
+                        .of(context)
+                        .copyWith(
+                          fontSize: 13.5,
+                          color: mine
+                              ? context.colorScheme.onPrimary
+                              : context.colorScheme.onSurface,
+                        ),
                   ),
                 ],
               ),
@@ -865,10 +853,12 @@ class _Bubble extends StatelessWidget {
                       message.cardTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.subheadline.of(context).copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: context.colorScheme.onSurface,
-                      ),
+                      style: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: context.colorScheme.onSurface,
+                          ),
                     ),
                   if (message.cardText.isNotEmpty) ...[
                     const SizedBox(height: 4),
@@ -876,9 +866,11 @@ class _Bubble extends StatelessWidget {
                       message.cardText,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.caption1.of(context).copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            color: context.colorScheme.onSurfaceVariant,
+                          ),
                     ),
                   ],
                 ],
@@ -903,13 +895,15 @@ class _Bubble extends StatelessWidget {
               linkColor: mine
                   ? context.colorScheme.onPrimary
                   : context.colorScheme.primary,
-              style: AppTextStyle.body.of(context).copyWith(
-                fontSize: 14.5,
-                height: 1.35,
-                color: mine
-                    ? context.colorScheme.onPrimary
-                    : context.colorScheme.onSurface,
-              ),
+              style: AppTextStyle.body
+                  .of(context)
+                  .copyWith(
+                    fontSize: 14.5,
+                    height: 1.35,
+                    color: mine
+                        ? context.colorScheme.onPrimary
+                        : context.colorScheme.onSurface,
+                  ),
             ),
           );
     final bubble = Column(
@@ -925,20 +919,21 @@ class _Bubble extends StatelessWidget {
             if (message.pending)
               Text(
                 '发送中…',
-                style: AppTextStyle.caption2.of(context).copyWith(
-                  fontSize: 10,
-                  color: context.colorScheme.onSurfaceVariant,
-                ),
+                style: AppTextStyle.caption2
+                    .of(context)
+                    .copyWith(
+                      fontSize: 10,
+                      color: context.colorScheme.onSurfaceVariant,
+                    ),
               )
             else if (message.failed)
               GestureDetector(
                 onTap: onRetry,
                 child: Text(
                   '发送失败，点击重试',
-                  style: AppTextStyle.caption2.of(context).copyWith(
-                    fontSize: 10,
-                    color: context.colorScheme.error,
-                  ),
+                  style: AppTextStyle.caption2
+                      .of(context)
+                      .copyWith(fontSize: 10, color: context.colorScheme.error),
                 ),
               ),
           ],
@@ -960,11 +955,7 @@ class _Bubble extends StatelessWidget {
           Flexible(child: bubble),
           if (mine) ...[
             const SizedBox(width: 8),
-            Avatar(
-              url: ownAvatar,
-              size: 32,
-              onTap: onOwnAvatarTap,
-            ),
+            Avatar(url: ownAvatar, size: 32, onTap: onOwnAvatarTap),
           ],
         ],
       ),

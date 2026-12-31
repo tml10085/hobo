@@ -301,6 +301,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
+      // 发现页顶栏默认是胶囊 + 搜索按钮，先点开搜索框再输入。
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+
       // 输入「深思」后 0ms 即在候选项顶部看到本地缓存的已关注博主。
       await tester.enterText(find.byType(EditableText), '深思');
       await tester.pump();

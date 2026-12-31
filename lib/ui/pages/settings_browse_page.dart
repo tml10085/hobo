@@ -112,6 +112,15 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
     if (picked != null && mounted) settings.applyStatusDisplayStyle(picked);
   }
 
+  Future<void> _pickTopBarButtons(Settings settings) async {
+    final result = await showFloatingDialog<List<FeedTopBarButton>>(
+      context: context,
+      child: _TopBarButtonsDialog(selected: settings.feedTopBarButtons),
+    );
+    if (result == null || !mounted) return;
+    settings.applyFeedTopBarButtons(result);
+  }
+
   Future<void> _pickHotBoards(Settings settings) async {
     final selected = {...settings.hotBoards};
     await showFloatingDialog<void>(
@@ -329,6 +338,35 @@ class _SettingsBrowsePageState extends State<SettingsBrowsePage> {
                 leading: const GlyphIcon(HoboGlyphs.grid, size: 20),
                 showChevron: true,
                 onPressed: () => _pickStatusDisplayStyle(settings),
+              ),
+              HoboRow(
+                title: '顶栏固定按钮',
+                subtitle: settings.feedTopBarButtons.length ==
+                        FeedTopBarButton.values.length
+                    ? '可排序增删（当前全部显示）'
+                    : '已显示 ${settings.feedTopBarButtons.length} 个：'
+                          '${settings.feedTopBarButtons.map((b) => b.label).join('、')}',
+                leading: const GlyphIcon(HoboGlyphs.list, size: 20),
+                showChevron: true,
+                onPressed: () => _pickTopBarButtons(settings),
+              ),
+              HoboRow(
+                title: '微博底色跟随 Monet',
+                subtitle: '按主题取色给微博列表与详情页铺一层淡淡的主色底',
+                leading: const GlyphIcon(HoboGlyphs.palette, size: 20),
+                trailing: Switch(
+                  value: settings.statusColorsMonet,
+                  onChanged: settings.applyStatusColorsMonet,
+                ),
+              ),
+              HoboRow(
+                title: '逆序浏览',
+                subtitle: '刷新后新微博插在当前微博上方，从下往上浏览（仅时间排序栏目）',
+                leading: const GlyphIcon(HoboGlyphs.refresh, size: 20),
+                trailing: Switch(
+                  value: settings.reverseBrowse,
+                  onChanged: settings.applyReverseBrowse,
+                ),
               ),
               HoboRow(
                 title: '附近城市',
@@ -607,6 +645,134 @@ class _FeedTabsDialogState extends State<_FeedTabsDialog> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   '至少保留一个栏目',
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(color: scheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏固定按钮管理：支持勾选显隐与拖动调整顺序，至少保留一个按钮。
+class _TopBarButtonsDialog extends StatefulWidget {
+  const _TopBarButtonsDialog({required this.selected});
+
+  final List<FeedTopBarButton> selected;
+
+  @override
+  State<_TopBarButtonsDialog> createState() => _TopBarButtonsDialogState();
+}
+
+class _TopBarButtonsDialogState extends State<_TopBarButtonsDialog> {
+  late final List<FeedTopBarButton> _items;
+  late final Set<FeedTopBarButton> _selected;
+  bool _emptyHint = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = {...widget.selected};
+    // 已选按钮排前面并保持保存顺序，未选按钮按默认顺序补在后面，方便重新加入。
+    _items = [
+      ...widget.selected,
+      for (final button in FeedTopBarButton.values)
+        if (!widget.selected.contains(button)) button,
+    ];
+  }
+
+  void _toggle(FeedTopBarButton button) {
+    setState(() {
+      if (!_selected.remove(button)) _selected.add(button);
+      _emptyHint = false;
+    });
+  }
+
+  void _reorder(int oldIndex, int newIndex) {
+    setState(() {
+      final moved = _items.removeAt(oldIndex);
+      _items.insert(newIndex.clamp(0, _items.length), moved);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return AlertDialog(
+      title: '顶栏固定按钮（可拖动排序）',
+      showRim: false,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () {
+            if (_selected.isEmpty) {
+              setState(() => _emptyHint = true);
+              return;
+            }
+            Navigator.of(context).pop([
+              for (final button in _items)
+                if (_selected.contains(button)) button,
+            ]);
+          },
+          child: const Text('保存'),
+        ),
+      ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+          minWidth: 260,
+          maxWidth: 340,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ReorderableList(
+                shrinkWrap: true,
+                itemCount: _items.length,
+                onReorderItem: _reorder,
+                itemBuilder: (context, index) {
+                  final button = _items[index];
+                  return Container(
+                    key: ValueKey('topbar-order-${button.key}'),
+                    child: HoboRow(
+                      title: button.label,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      leading: ReorderableDragStartListener(
+                        index: index,
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: GlyphIcon(
+                            HoboGlyphs.list,
+                            size: 16,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      onPressed: () => _toggle(button),
+                      trailing: Checkbox(
+                        value: _selected.contains(button),
+                        onChanged: (_) => _toggle(button),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (_emptyHint)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '至少保留一个按钮',
                   style: AppTextStyle.caption1
                       .of(context)
                       .copyWith(color: scheme.error),

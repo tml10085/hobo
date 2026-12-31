@@ -138,6 +138,8 @@ class HalfSheetController {
     required this.routeAnimation,
     required this.expandedListenable,
     required this.draggingListenable,
+    required this.bottomPanelListenable,
+    required this.setBottomPanel,
     required this.toggleExpand,
     required this.setExpanded,
     required this.dismiss,
@@ -150,9 +152,16 @@ class HalfSheetController {
   final Animation<double> routeAnimation;
   final ValueListenable<bool> expandedListenable;
   final ValueListenable<bool> draggingListenable;
+  final ValueListenable<double> bottomPanelListenable;
 
   bool get isExpanded => expandedListenable.value;
 
+  /// 上报底部附加面板（表情面板）的高度。
+  ///
+  /// 面板会被视作键盘占位：弹窗总高为
+  /// `基础高度 + max(0, 面板高度 - 当前键盘上移量)`，这样键盘和表情面板等高
+  /// 切换时弹窗顶部保持不动。
+  final ValueChanged<double> setBottomPanel;
   final VoidCallback toggleExpand;
   final ValueChanged<bool> setExpanded;
   final void Function([Object? result]) dismiss;
@@ -179,6 +188,28 @@ class HalfSheetScope extends InheritedWidget {
       !identical(controller, oldWidget.controller);
 }
 
+/// 把半屏面板内部被 [MediaQuery.removeViewInsets] 移除的键盘高度透传给子树。
+///
+/// 面板里的输入区读不到真实 `viewInsets.bottom`，靠这个 InheritedWidget
+/// 记录最近一次键盘高度，供表情面板高度计算使用。
+class HalfSheetKeyboard extends InheritedWidget {
+  const HalfSheetKeyboard({
+    super.key,
+    required this.height,
+    required super.child,
+  });
+
+  final double height;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HalfSheetKeyboard>()?.height ??
+      0.0;
+
+  @override
+  bool updateShouldNotify(HalfSheetKeyboard oldWidget) =>
+      height != oldWidget.height;
+}
+
 Future<T?> showFrostedHalfSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -187,6 +218,7 @@ Future<T?> showFrostedHalfSheet<T>({
   double maxWidth = 640.0,
   bool barrierDismissible = true,
   bool useRootNavigator = true,
+  bool keepHeightAboveKeyboard = false,
 }) {
   final disableAnimations =
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -203,6 +235,7 @@ Future<T?> showFrostedHalfSheet<T>({
       expandedHeightFactor: expandedHeightFactor,
       maxWidth: maxWidth,
       disableAnimations: disableAnimations,
+      keepHeightAboveKeyboard: keepHeightAboveKeyboard,
     ),
   );
 }
@@ -218,6 +251,7 @@ class FrostedHalfSheetRoute<T> extends PopupRoute<T>
     this.expandedHeightFactor = 0.88,
     this.maxWidth = 640.0,
     this.disableAnimations = false,
+    this.keepHeightAboveKeyboard = false,
   });
 
   final WidgetBuilder builder;
@@ -226,6 +260,7 @@ class FrostedHalfSheetRoute<T> extends PopupRoute<T>
   final double expandedHeightFactor;
   final double maxWidth;
   final bool disableAnimations;
+  final bool keepHeightAboveKeyboard;
 
   @override
   final bool barrierDismissible;
@@ -440,9 +475,7 @@ class FrostedHalfSheetRoute<T> extends PopupRoute<T>
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    return ElevatedSurfaceTheme(
-      child: _FrostedHalfSheetHost<T>(route: this),
-    );
+    return ElevatedSurfaceTheme(child: _FrostedHalfSheetHost<T>(route: this));
   }
 }
 
@@ -469,11 +502,14 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
   final ValueNotifier<bool> _expanded = ValueNotifier<bool>(false);
   final ValueNotifier<bool> _dragging = ValueNotifier<bool>(false);
   final ValueNotifier<double> _overpull = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> _bottomPanel = ValueNotifier<double>(0.0);
 
   late final HalfSheetController _sheetController = HalfSheetController._(
     routeAnimation: widget.route.animation!,
     expandedListenable: _expanded,
     draggingListenable: _dragging,
+    bottomPanelListenable: _bottomPanel,
+    setBottomPanel: _setBottomPanel,
     toggleExpand: _toggleExpand,
     setExpanded: _animateExpandTo,
     dismiss: _dismiss,
@@ -494,7 +530,12 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     _expanded.dispose();
     _dragging.dispose();
     _overpull.dispose();
+    _bottomPanel.dispose();
     super.dispose();
+  }
+
+  void _setBottomPanel(double height) {
+    _bottomPanel.value = height.isFinite && height > 0 ? height : 0.0;
   }
 
   void _dismiss([Object? result]) {
@@ -645,11 +686,17 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     final route = widget.route;
     final scheme = context.colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
+    final keyboardShift = mq.viewInsets.bottom;
+    // keepHeightAboveKeyboard 时基础高度按“无键盘”计算，键盘只负责整体上移。
     final metrics = HalfSheetPhysics.layoutMetrics(
       viewport: mq.size,
       topInset: mq.padding.top,
-      bottomInset: mq.padding.bottom,
-      keyboard: mq.viewInsets.bottom,
+      // 键盘弹出时 padding.bottom 会被键盘吞成 0；keepHeightAboveKeyboard
+      // 要用稳定的 viewPadding，基础高度才不会跟着悄悄变化。
+      bottomInset: route.keepHeightAboveKeyboard
+          ? mq.viewPadding.bottom
+          : mq.padding.bottom,
+      keyboard: route.keepHeightAboveKeyboard ? 0.0 : keyboardShift,
       initialHeightFactor: route.initialHeightFactor,
       expandedHeightFactor: route.expandedHeightFactor,
       maxSheetWidth: route.maxWidth,
@@ -658,6 +705,7 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     _expandedHeight = metrics.expandedHeight;
 
     final isM3 = context.isM3;
+    final usePrismGlass = !isM3 && LiquidGlassScope.of(context);
     final sheetSurfaceColor = isM3
         ? scheme.surfaceContainerLow
         : (isDark
@@ -669,15 +717,18 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     final shadowColor = Color.fromARGB(isDark ? 92 : 34, 0, 0, 0);
 
     final sheetChild = RepaintBoundary(
-      child: MediaQuery.removeViewInsets(
-        context: context,
-        removeBottom: true,
-        child: PredictiveBackHost(
-          child: HalfSheetScope(
-            controller: _sheetController,
-            child: SurfaceScope(
-              level: SurfaceLevel.page,
-              child: Builder(builder: route.builder),
+      child: HalfSheetKeyboard(
+        height: keyboardShift,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: PredictiveBackHost(
+            child: HalfSheetScope(
+              controller: _sheetController,
+              child: SurfaceScope(
+                level: SurfaceLevel.page,
+                child: Builder(builder: route.builder),
+              ),
             ),
           ),
         ),
@@ -688,13 +739,14 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
       route.animation!,
       _expandController,
       _overpull,
+      _bottomPanel,
     ]);
 
     return Semantics(
       scopesRoute: true,
       explicitChildNodes: true,
       child: Padding(
-        padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+        padding: EdgeInsets.only(bottom: keyboardShift),
         child: ClipRect(
           child: Align(
             alignment: Alignment.bottomCenter,
@@ -710,15 +762,22 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                 final extraRubber = HalfSheetPhysics.rubberBand(
                   _overpull.value,
                 );
+                // 表情面板视为键盘占位：键盘越收起，面板补上的高度越多，
+                // 总占用高度为 max(面板高, 键盘高)，顶部因此不跳动。
+                final panelExtra = math.max(
+                  0.0,
+                  _bottomPanel.value - keyboardShift,
+                );
                 final targetHeight =
                     _halfHeight +
                     expandT * (_expandedHeight - _halfHeight) +
-                    extraRubber;
+                    extraRubber +
+                    panelExtra;
+                final upperHeight = route.keepHeightAboveKeyboard
+                    ? double.infinity
+                    : metrics.maxHeight + 56.0;
                 final sheetHeight = targetHeight
-                    .clamp(
-                      math.min(180.0, metrics.maxHeight),
-                      metrics.maxHeight + 56.0,
-                    )
+                    .clamp(math.min(180.0, metrics.maxHeight), upperHeight)
                     .toDouble();
 
                 final dy = (1.0 - visualP) * sheetHeight;
@@ -817,6 +876,43 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                                   ),
                                 ),
                               ]
+                            : usePrismGlass
+                            ? [
+                                // Prism 弹出窗口玻璃材质（与 AlertDialog 同源），
+                                // 单层延伸至过冲裙边避免回弹露缝。
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  bottom: -_overshootSkirt,
+                                  child: LiquidGlass(
+                                    key: const ValueKey('hobo-half-sheet-card'),
+                                    style: LiquidGlassStyle.alert(scheme),
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(topCorner),
+                                    ),
+                                    shadows: [
+                                      BoxShadow(
+                                        color: shadowColor,
+                                        blurRadius: 28,
+                                        offset: const Offset(0, -4),
+                                      ),
+                                    ],
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: _overshootSkirt,
+                                      ),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Opacity(
+                                          opacity: contentOpacity,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ]
                             : [
                                 Positioned(
                                   left: 0,
@@ -888,7 +984,9 @@ class FrostedHalfSheetHandle extends StatelessWidget {
             height: 4,
             decoration: ShapeDecoration(
               color: scheme.onSurfaceVariant.withValues(
-                alpha: isM3 ? (dragging ? 0.65 : 0.40) : (dragging ? 0.58 : 0.32),
+                alpha: isM3
+                    ? (dragging ? 0.65 : 0.40)
+                    : (dragging ? 0.58 : 0.32),
               ),
               shape: AppShape.full,
             ),

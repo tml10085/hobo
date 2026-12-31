@@ -217,6 +217,8 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
     final tabs = _tabs;
     final titleText = info?.title.isNotEmpty == true ? info!.title : '超话';
     final isM3 = context.isM3;
+    final showPrismTabBar =
+        !isM3 && !(_loading && tabs.isEmpty) && !(_error != null && tabs.isEmpty);
     final body = _loading && tabs.isEmpty
         ? const HoboLoading(label: '正在加载超话…')
         : _error != null && tabs.isEmpty
@@ -228,45 +230,28 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
               child: const Text('去登录'),
             ),
           )
-        : Column(
+        : isM3
+        ? Column(
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  isM3 ? 8 : pageTopInset(context),
-                  16,
-                  8,
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: tabs.isNotEmpty
-                    ? (isM3
-                          ? SizedBox(
-                              height: 36,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: tabs.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: 8),
-                                itemBuilder: (context, i) {
-                                  final selected = i == _index;
-                                  return FilterChip(
-                                    label: tabs[i].label,
-                                    selected: selected,
-                                    onSelected: (_) => _select(i),
-                                  );
-                                },
-                              ),
-                            )
-                          : HoboCapsule<int>(
-                              segments: [
-                                for (var i = 0; i < tabs.length; i++)
-                                  (i, tabs[i].label),
-                              ],
-                              value: _index,
-                              onChanged: _select,
-                              pageController: _pager,
-                              height: 40,
-                              scrollable: tabs.length > 4,
-                            ))
+                    ? SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: tabs.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, i) {
+                            final selected = i == _index;
+                            return FilterChip(
+                              label: tabs[i].label,
+                              selected: selected,
+                              onSelected: (_) => _select(i),
+                            );
+                          },
+                        ),
+                      )
                     : const SizedBox(height: 40),
               ),
               Expanded(
@@ -278,11 +263,23 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
                   children: [
                     for (var i = 0; i < tabs.length; i++)
                       _mounted.contains(tabs[i].containerId)
-                          ? _pageFor(tabs[i])
+                          ? _pageFor(tabs[i], isM3: true)
                           : const SizedBox.shrink(),
                   ],
                 ),
               ),
+            ],
+          )
+        : HoboPager(
+            controller: _pager,
+            index: _index,
+            onIndexChanged: _select,
+            onNeedsPage: _mount,
+            children: [
+              for (var i = 0; i < tabs.length; i++)
+                _mounted.contains(tabs[i].containerId)
+                    ? _pageFor(tabs[i], isM3: false)
+                    : const SizedBox.shrink(),
             ],
           );
 
@@ -319,21 +316,42 @@ class _SuperTopicScreenState extends State<SuperTopicScreen>
           icon: const GlyphIcon(HoboGlyphs.refresh, size: 20),
         ),
       ],
+      bottom: showPrismTabBar && tabs.isNotEmpty
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Center(
+                  child: HoboCapsule<int>(
+                    segments: [
+                      for (var i = 0; i < tabs.length; i++) (i, tabs[i].label),
+                    ],
+                    value: _index,
+                    onChanged: _select,
+                    pageController: _pager,
+                    height: 40,
+                    scrollable: tabs.length > 4,
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: body,
     );
   }
 
-  Widget _pageFor(SuperTopicTab tab) {
+  Widget _pageFor(SuperTopicTab tab, {required bool isM3}) {
     final info = _info;
     final repo = context.read<Repo>();
     final checkedIn =
         info != null &&
         (info.checkedIn || repo.isSuperTopicCheckedInToday(info.containerId));
+    final topInset = isM3 ? 4.0 : pageTopInset(context);
     return StatusList(
       controller: _feedFor(tab),
       hiddenSuperTopicId: widget.containerId,
-      padding: EdgeInsets.fromLTRB(16, 4, 16, pageBottomInset(context)),
-      refreshInset: 4,
+      padding: EdgeInsets.fromLTRB(16, topInset, 16, pageBottomInset(context)),
+      refreshInset: topInset,
       leading: info == null
           ? const []
           : [

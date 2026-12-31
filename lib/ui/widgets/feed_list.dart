@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -8,10 +10,12 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../routes.dart' show openArticle;
+import '../theme.dart';
 import 'common.dart';
 import 'image_actions.dart';
 import 'refresh.dart';
 import 'reply_sheet.dart';
+import 'scroll_anchor.dart';
 import 'status_card.dart';
 
 /// 一条可以一直往下翻的微博流。分页游标就是接口回的那个 `since_id` / `max_id`；
@@ -21,6 +25,8 @@ class FeedController extends ChangeNotifier {
     this._loader, {
     this.pageSize = 20,
     this.keepPreviousOnRefresh = false,
+    this.supportsReverseBrowse = false,
+    this.reverseBrowseEnabled,
   }) : _paged = null;
 
   /// 页码翻页的源：没有游标，到底没有由 [FeedPage.hasMore] 说明。
@@ -28,6 +34,8 @@ class FeedController extends ChangeNotifier {
     this._paged, {
     this.pageSize = 20,
     this.keepPreviousOnRefresh = false,
+    this.supportsReverseBrowse = false,
+    this.reverseBrowseEnabled,
   }) : _loader = null;
 
   final Future<FeedPage> Function(String? cursor, {required bool force})?
@@ -37,6 +45,13 @@ class FeedController extends ChangeNotifier {
 
   /// 下拉刷新时是否保留原有内容并在新旧交界处插入分割条。
   final bool keepPreviousOnRefresh;
+
+  /// 时间排序流才支持「逆序浏览」：刷新时把新微博插在当前列表上方，
+  /// 保留当前正在看的位置，从下往上读新内容。推荐 / 收藏等非时间流不开。
+  final bool supportsReverseBrowse;
+
+  /// 读取用户当前的「逆序浏览」开关；每次刷新时现取，切换后无需重建控制器。
+  final bool Function()? reverseBrowseEnabled;
 
   final List<Status> items = [];
 
@@ -60,6 +75,21 @@ class FeedController extends ChangeNotifier {
   /// 刷新保留旧内容后，插入「以下是上次看到的内容」分割线的目标微博 id。
   String? newItemsDividerBeforeId;
   int lastNewCount = 0;
+
+  /// 最近一次刷新按逆序模式前插了多少条；界面据此决定是否恢复刷新前的锚点。
+  int lastReversePrependCount = 0;
+
+  /// 逆序刷新遇断层时自动顺着游标补拉的最大额外页数。
+  static const int maxReverseBridgePages = 2;
+
+  /// 判断新页是否与旧块接上的头部样本窗口大小（容忍前几条偶发被删）。
+  static const int reverseHeadWindow = 15;
+
+  bool get reverseBrowseActive =>
+      supportsReverseBrowse &&
+      keepPreviousOnRefresh &&
+      _loader != null &&
+      (reverseBrowseEnabled?.call() ?? false);
 
   /// 当刷新与旧列表之间超过自动补齐页数上限仍无重叠（存在时间断档）时，
   /// 记录断档位置与独立游标，供用户点按「继续补齐」无缝衔接，避免中间博文丢失。
@@ -170,6 +200,7 @@ class FeedController extends ChangeNotifier {
     _started = true;
     refreshing = loading = true;
     error = null;
+    lastReversePrependCount = 0;
     _notify();
     try {
       final paged = _paged;
@@ -178,7 +209,11 @@ class FeedController extends ChangeNotifier {
           : await _loader!(null, force: true);
       final oldItems = List<Status>.of(items);
       final freshAll = _dedupeList(page.items);
-      if (keepPreviousOnRefresh && oldItems.isNotEmpty) {
+      if (keepPreviousOnRefresh &&
+          oldItems.isNotEmpty &&
+          reverseBrowseActive) {
+        await _mergeReverse(page);
+      } else if (keepPreviousOnRefresh && oldItems.isNotEmpty) {
         final oldIds = <String>{
           for (final s in oldItems)
             if (s.id.isNotEmpty) s.id,
@@ -322,6 +357,104 @@ class FeedController extends ChangeNotifier {
       loading = false;
       refreshing = false;
       _notify();
+    }
+  }
+
+  /// 逆序浏览的增量刷新：只把新拉到的微博插在列表最上方，底部游标保持不动。
+  ///
+  /// 首屏与旧列表头部没有重叠时，顺着游标继续补拉最多 [maxReverseBridgePages]
+  /// 页，仍接不上就在新旧交界处留下断档游标，交给「点击继续补齐」。
+  Future<void> _mergeReverse(FeedPage firstPage) async {
+    final loader = _loader;
+    if (loader == null) return;
+    final firstUnique = _dedupeList(firstPage.items);
+    final existingIds = <String>{
+      for (final status in items)
+        if (status.id.isNotEmpty) status.id,
+    };
+    final gapIndex = gapBeforeId == null
+        ? -1
+        : items.indexWhere((status) => status.id == gapBeforeId);
+    final headEnd = gapIndex >= 0 ? gapIndex : items.length;
+    final headIds = <String>{
+      for (final status in items.take(headEnd).take(reverseHeadWindow))
+        if (status.id.isNotEmpty) status.id,
+    };
+
+    bool overlapsHead(List<Status> pageItems) {
+      if (pageItems.isEmpty) return false;
+      if (pageItems.length == 1) return headIds.contains(pageItems.first.id);
+      // 首条可能是服务端置顶 / 推广插队，跳过首条再判衔接更稳妥。
+      return pageItems.skip(1).any((status) => headIds.contains(status.id));
+    }
+
+    final collected = <Status>[];
+    final seen = <String>{...existingIds};
+    for (final status in firstUnique) {
+      if (status.id.isEmpty || seen.add(status.id)) collected.add(status);
+    }
+    if (collected.isEmpty) return;
+
+    var bridged = overlapsHead(firstUnique);
+    var cursor = firstPage.sinceId;
+    var extraPages = 0;
+    while (!bridged &&
+        cursor != null &&
+        cursor.isNotEmpty &&
+        extraPages < maxReverseBridgePages) {
+      extraPages++;
+      final FeedPage next;
+      try {
+        next = await loader(cursor, force: false);
+      } on Object {
+        break;
+      }
+      final unique = _dedupeList(next.items);
+      if (unique.isEmpty) {
+        cursor = null;
+        break;
+      }
+      for (final status in unique) {
+        if (status.id.isEmpty || seen.add(status.id)) collected.add(status);
+      }
+      if (overlapsHead(unique)) bridged = true;
+      final nextCursor = next.sinceId;
+      if (nextCursor == cursor) {
+        cursor = null;
+        break;
+      }
+      cursor = nextCursor;
+    }
+
+    final oldHeadId = items.first.id;
+    items.insertAll(0, collected);
+    final oldStarts = List<({int start, String? cursor})>.of(_pageStarts);
+    _pageStarts
+      ..clear()
+      ..add((start: 0, cursor: null));
+    for (final start in oldStarts) {
+      final shifted = start.start + collected.length;
+      if (shifted > 0 &&
+          shifted < items.length &&
+          _pageStarts.last.start != shifted) {
+        _pageStarts.add((start: shifted, cursor: start.cursor));
+      }
+    }
+    newItemsDividerBeforeId = oldHeadId.isEmpty ? null : oldHeadId;
+    lastNewCount = collected.length;
+    lastReversePrependCount = collected.length;
+    if (_cursor == null && !atEnd) {
+      _page = 1;
+      _cursor = cursor;
+      atEnd = cursor == null || cursor.isEmpty;
+    }
+    if (!bridged &&
+        cursor != null &&
+        cursor.isNotEmpty &&
+        oldHeadId.isNotEmpty) {
+      gapBeforeId = oldHeadId;
+      gapCursor = cursor;
+      gapPage = 1;
     }
   }
 
@@ -636,7 +769,8 @@ class StatusList extends StatefulWidget {
 
   /// 点视频封面：`(这条微博的全部视频, 当前第几个)`，多视频微博靠它从任意一段进播放页。
   final void Function(List<VideoInfo> videos, int index)? onOpenVideo;
-  final ValueChanged<Status>? onLongPressStatus;
+  /// 长按一条微博：可以返回一个 Future，列表会保持通栏高亮直到动作面板关闭。
+  final FutureOr<void> Function(Status)? onLongPressStatus;
   final ValueChanged<Status>? onEditHistory;
   final ValueChanged<ArticleCardInfo>? onOpenArticle;
 
@@ -665,17 +799,56 @@ class StatusList extends StatefulWidget {
   final String? hiddenSuperTopicId;
 
   @override
-  State<StatusList> createState() => _StatusListState();
+  State<StatusList> createState() => StatusListState();
 }
 
-class _StatusListState extends State<StatusList> {
+class StatusListState extends State<StatusList> {
   ScrollController? _ownedScroll;
   double _lastPixels = 0;
   bool _loadMoreQueued = false;
   final Set<String> _expandedCollapsedIds = {};
+  List<Status> _lastVisibleItems = const [];
+
+  /// 扁平列表的长按高亮：按下约 120ms 才亮，滑动超过 10px 立刻取消。
+  Timer? _pressDelay;
+  int? _pressPointer;
+  Offset? _pressOrigin;
+  String? _pressCandidateId;
+  String? _highlightedStatusId;
+  bool _keepPressForActions = false;
 
   ScrollController get _scroll =>
       widget.scrollController ?? (_ownedScroll ??= ScrollController());
+
+  /// 刷新前记下当前视口最上面那条微博，以及它的顶部已经滚出视口多少像素。
+  /// 逆序刷新把新微博插到列表上方后，用它把这条微博放回原来的位置。
+  ({String id, double offset})? capturePrependAnchor() {
+    if (!_scroll.hasClients) return null;
+    final anchor = firstVisibleAnchor(_scroll);
+    if (anchor == null) return null;
+    final itemIndex = anchor.index - widget.leading.length;
+    final items = _lastVisibleItems;
+    if (itemIndex < 0 || itemIndex >= items.length) return null;
+    final id = items[itemIndex].id;
+    if (id.isEmpty) return null;
+    return (id: id, offset: anchor.offset);
+  }
+
+  /// 新列表铺好后，把 [capturePrependAnchor] 记下的微博滚回刷新前的视口位置。
+  Future<void> restorePrependAnchor(({String id, double offset})? anchor) async {
+    if (anchor == null || !mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final itemIndex = _lastVisibleItems.indexWhere(
+      (status) => status.id == anchor.id,
+    );
+    if (itemIndex < 0) return;
+    await restoreScrollTo(
+      _scroll,
+      widget.leading.length + itemIndex,
+      anchor.offset,
+    );
+  }
 
   /// 点赞：先改本地卡片，失败再撤回。列表页没有独立状态，乐观更新最顺手。
   Future<void> _toggleLike(Status status) =>
@@ -708,9 +881,92 @@ class _StatusListState extends State<StatusList> {
 
   @override
   void dispose() {
+    _pressDelay?.cancel();
     widget.controller.removeListener(_onChanged);
     _ownedScroll?.dispose();
     super.dispose();
+  }
+
+  void _cancelPressHighlight() {
+    _pressDelay?.cancel();
+    _pressDelay = null;
+    _pressPointer = null;
+    _pressOrigin = null;
+    _pressCandidateId = null;
+    if (_highlightedStatusId == null) return;
+    setState(() => _highlightedStatusId = null);
+  }
+
+  void _onPressDown(Status status, PointerDownEvent event) {
+    if (_pressPointer != null) return;
+    _pressPointer = event.pointer;
+    _pressOrigin = event.position;
+    _pressCandidateId = status.id;
+    _pressDelay?.cancel();
+    _pressDelay = Timer(const Duration(milliseconds: 120), () {
+      _pressDelay = null;
+      if (!mounted ||
+          _pressPointer != event.pointer ||
+          _pressCandidateId != status.id) {
+        return;
+      }
+      setState(() => _highlightedStatusId = status.id);
+    });
+  }
+
+  void _onPressMove(PointerMoveEvent event) {
+    if (event.pointer != _pressPointer || _keepPressForActions) return;
+    final origin = _pressOrigin;
+    if (origin != null && (event.position - origin).distance > 10) {
+      _cancelPressHighlight();
+    }
+  }
+
+  void _onPressUp(PointerUpEvent event) {
+    if (event.pointer != _pressPointer) return;
+    _pressDelay?.cancel();
+    _pressDelay = null;
+    _pressPointer = null;
+    _pressOrigin = null;
+    _pressCandidateId = null;
+    if (_keepPressForActions) return;
+    if (_highlightedStatusId != null) {
+      setState(() => _highlightedStatusId = null);
+    }
+  }
+
+  void _onPressCancel(PointerCancelEvent event) {
+    if (event.pointer != _pressPointer) return;
+    _pressDelay?.cancel();
+    _pressDelay = null;
+    _pressPointer = null;
+    _pressOrigin = null;
+    _pressCandidateId = null;
+    if (_keepPressForActions) return;
+    if (_highlightedStatusId != null) {
+      setState(() => _highlightedStatusId = null);
+    }
+  }
+
+  /// 动作面板打开期间保持高亮，回调的 Future 结束后才收起。
+  Future<void> _openStatusActions(Status status) async {
+    final callback = widget.onLongPressStatus;
+    if (callback == null) return;
+    _pressDelay?.cancel();
+    _pressDelay = null;
+    _keepPressForActions = true;
+    if (mounted) setState(() => _highlightedStatusId = status.id);
+    try {
+      await Future<void>.sync(() => callback(status));
+    } finally {
+      _keepPressForActions = false;
+      _pressPointer = null;
+      _pressOrigin = null;
+      _pressCandidateId = null;
+      if (mounted && _highlightedStatusId == status.id) {
+        setState(() => _highlightedStatusId = null);
+      }
+    }
   }
 
   void _onChanged() {
@@ -789,23 +1045,28 @@ class _StatusListState extends State<StatusList> {
     } else {
       visibleItems = controller.items;
     }
+    _lastVisibleItems = visibleItems;
     if (controller.loading && controller.items.isEmpty && !hasHeader) {
       return const HoboLoading(label: '正在加载…');
     }
     // 平板双栏：右栏正在显示哪一条。手机上没有 [DetailPaneScope]，恒为 null。
     final selection = DetailPaneScope.maybeOf(context)?.selection;
     final flat = context.select<Settings, bool>((s) => s.flatStatusStyle);
-    // 扁平风格对齐国际版：左右留白比卡片风格更大一些，版面更透气。
-    final side = flat ? 18.0 : 16.0;
+    final monetColors = context.select<Settings, bool>(
+      (s) => s.statusColorsMonet,
+    );
+    // 所有微博列表共用同一个左右边距设置；调用方只决定上下留白。
+    final side = statusSideOf(context);
     final padding =
-        widget.padding ??
-        EdgeInsets.fromLTRB(
-          side,
-          pageTopInset(context),
-          side,
-          (widget.dockInset ? pageBottomInset(context) : 24),
-        );
-    return HoboRefresh(
+        (widget.padding ??
+                EdgeInsets.fromLTRB(
+                  side,
+                  pageTopInset(context),
+                  side,
+                  (widget.dockInset ? pageBottomInset(context) : 24),
+                ))
+            .copyWith(left: side, right: side);
+    final content = HoboRefresh(
       onRefresh: widget.onRefresh ?? controller.refresh,
       refreshing: controller.refreshing && controller.items.isNotEmpty,
       // 指示器别落在浮动顶栏底下：列表自己的留白不够时按顶栏高度兜底。
@@ -823,6 +1084,7 @@ class _StatusListState extends State<StatusList> {
               matcher,
               evalMap,
               flat,
+              side,
             )
           : visibleItems.isEmpty
           ? _EmptyScrollable(padding: padding, child: _empty(controller))
@@ -834,7 +1096,24 @@ class _StatusListState extends State<StatusList> {
               matcher,
               evalMap,
               flat,
+              side,
             ),
+    );
+    // 卡片与扁平两种展示风格共用同一层 Monet 底色：卡片模式此前只有中性
+    // 页面底，切到卡片后就看不出壁纸取色；扁平模式则靠它承接主题色。
+    // 设置里关掉「微博底色跟随 Monet」后恢复中性页面底，不再额外铺层。
+    final base = SurfaceLevel.page.colorOf(
+      context.colorScheme,
+      m3: context.isM3,
+    );
+    final surface = monetColors
+        ? statusSurface(context.colorScheme, isM3: context.isM3)
+        : base;
+    // 纯黑 / 单色主题与背景图半透明模式不额外铺层，避免多实一层盖住底图。
+    if (surface == base) return content;
+    return ColoredBox(
+      color: surface,
+      child: content,
     );
   }
 
@@ -855,6 +1134,7 @@ class _StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
+    double side,
   ) {
     final header = widget.headerSliver!;
     final sliver = controller.loading && controller.items.isEmpty
@@ -879,6 +1159,7 @@ class _StatusListState extends State<StatusList> {
                 matcher,
                 evalMap,
                 flat,
+                side,
               ),
             ),
           );
@@ -904,6 +1185,7 @@ class _StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
+    double side,
   ) {
     final leadingCount = widget.leading.length;
     if (index < leadingCount) return widget.leading[index];
@@ -1000,19 +1282,63 @@ class _StatusListState extends State<StatusList> {
               onQuotedEditHistory: widget.onEditHistory,
               onLongPress: widget.onLongPressStatus == null
                   ? null
-                  : () => widget.onLongPressStatus!(status),
+                  : () => _openStatusActions(status),
             ),
         ],
     );
     if (flat) {
-      // 扁平风格对齐国际版：条目之间用留白分隔，细分隔线画在操作栏上方
-      // （见 ActionRow），这里只负责条目与下一条之间的呼吸空间。
-      // 按 id 复用 State：刷新后按位置复用会把按压态、图片、动画串到别的微博上。
-      return Padding(
-        key: ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id),
-        // 扁平风格的细分隔线画在条目内部的操作栏下方，这里只补一点线后留白。
-        padding: const EdgeInsets.only(bottom: 2),
-        child: item,
+      // 扁平列表的长按高亮：Stack 结构恒定（不随按下切换 Padding ↔ Stack），
+      // 避免亮起时重建整棵子树、把正在识别长按的手势识别器销毁。
+      // 高亮层用 Stack 的负边距出血到屏幕边缘，宽度跟随正文左右边距设置。
+      final key = ValueKey(status.id.isEmpty ? 'i$itemIndex' : status.id);
+      final bleed = side;
+      final pressed = _highlightedStatusId == status.id;
+      final line = context.colorScheme.primary.withValues(alpha: 0.55);
+      final motion = context.disableAnimations
+          ? Duration.zero
+          : const Duration(milliseconds: 120);
+      return Listener(
+        key: key,
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) => _onPressDown(status, event),
+        onPointerMove: _onPressMove,
+        onPointerUp: _onPressUp,
+        onPointerCancel: _onPressCancel,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: -bleed,
+              right: -bleed,
+              // 相邻条目之间留 2dp；上一条的细分隔线在当前条目上方 2dp，
+              // 当前条目的细分隔线在上方 2dp，高亮要正好夹在两条线之间。
+              top: -2,
+              bottom: 2,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  key: ValueKey('flat-press-${status.id}'),
+                  opacity: pressed ? 1 : 0,
+                  duration: motion,
+                  curve: Curves.easeOutCubic,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: context.colorScheme.primary.withValues(alpha: 0.18),
+                      border: Border(
+                        top: BorderSide(color: line, width: 1),
+                        bottom: BorderSide(color: line, width: 1),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              // 扁平风格的细分隔线画在条目内部的操作栏下方，这里只补一点线后留白。
+              padding: const EdgeInsets.only(bottom: 2),
+              child: item,
+            ),
+          ],
+        ),
       );
     }
     return Padding(
@@ -1031,6 +1357,7 @@ class _StatusListState extends State<StatusList> {
     BlockMatcher matcher,
     Map<String, BlockEvalResult> evalMap,
     bool flat,
+    double side,
   ) {
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
@@ -1051,6 +1378,7 @@ class _StatusListState extends State<StatusList> {
           matcher,
           evalMap,
           flat,
+          side,
         ),
       ),
     );

@@ -211,6 +211,41 @@ void main() {
       expect(formatWeiboTime('01:23'), '01:23');
     });
 
+    test('完整时间始终输出 YYYY-MM-DD HH:mm', () {
+      expect(formatWeiboTimeFull('2026-12-29 15:12'), '2026-12-29 15:12');
+      // 月 / 日 / 时 / 分都补零，跨年跨月不省略。
+      expect(formatWeiboTimeFull('2026-01-02 03:04'), '2026-01-02 03:04');
+      final millis = DateTime(2025, 11, 9, 8, 7).millisecondsSinceEpoch;
+      expect(formatWeiboTimeFull('$millis'), '2025-11-09 08:07');
+    });
+
+    test('相对时间串也换算成完整时间，不再原样或相对输出', () {
+      final recent = DateTime.now().subtract(const Duration(minutes: 3));
+      final full = formatWeiboTimeFull('${recent.millisecondsSinceEpoch}');
+      expect(full, matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')));
+      expect(full, isNot(contains('分钟前')));
+      expect(full, isNot('刚刚'));
+      final parsed = DateTime.parse(full);
+      expect(
+        DateTime.now().difference(parsed).inMinutes,
+        inInclusiveRange(2, 4),
+      );
+      // 能被 weiboTimeMillis 解析的相对表述同样换算成完整时间。
+      expect(
+        formatWeiboTimeFull('5分钟前'),
+        matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')),
+      );
+    });
+
+    test('完整时间：空值或无法解析返回空串', () {
+      expect(formatWeiboTimeFull(null), '');
+      expect(formatWeiboTimeFull(''), '');
+      expect(formatWeiboTimeFull('   '), '');
+      expect(formatWeiboTimeFull('随便什么'), '');
+      // 超话视频把时长放在 created_at 里，不能被当成时间输出。
+      expect(formatWeiboTimeFull('01:23'), '');
+    });
+
     test('视频多清晰度按分辨率从高到低', () {
       final status = Status.from(
         json('''

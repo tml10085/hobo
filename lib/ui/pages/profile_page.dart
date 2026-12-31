@@ -833,6 +833,7 @@ class _ProfilePageState extends State<ProfilePage>
     if (items.isEmpty && !feed.atEnd) {
       _ensureFilteredContent(feed);
     }
+    final side = statusSideOf(context);
     return [
       SliverToBoxAdapter(child: _filterRow()),
       if (feed.items.isEmpty)
@@ -855,7 +856,12 @@ class _ProfilePageState extends State<ProfilePage>
         )
       else
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            side,
+            0,
+            side,
+            0,
+          ),
           sliver: SliverList.builder(
             itemCount: items.length,
             itemBuilder: (context, index) => _statusCard(feed, items[index]),
@@ -874,6 +880,7 @@ class _ProfilePageState extends State<ProfilePage>
         (feed.items.isEmpty && (feed.loading || !feed.started))) {
       return [_loadingSliver()];
     }
+    final side = statusSideOf(context);
     return [
       if (feed.items.isEmpty)
         _emptySliver(
@@ -885,7 +892,12 @@ class _ProfilePageState extends State<ProfilePage>
         )
       else
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          padding: EdgeInsets.fromLTRB(
+            side,
+            10,
+            side,
+            0,
+          ),
           sliver: SliverList.builder(
             itemCount: feed.items.length,
             itemBuilder: (context, index) =>

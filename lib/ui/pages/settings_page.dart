@@ -16,6 +16,7 @@ import '../routes.dart';
 import '../settings_index.dart';
 import '../widgets/common.dart';
 import '../widgets/donation_dialog.dart';
+import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
 
 /// 设置总入口：顶部账号卡 + 4 组 13 个二级入口 + 中文 / 拼音首字母搜索直达。
@@ -559,7 +560,6 @@ String _interactionSummary(Settings settings) {
     if (settings.confirmLike) '点赞确认',
     if (settings.favoriteSync) '收藏同步',
     if (settings.clipboardDetect) '剪贴板检测',
-    if (settings.profileTabAvatar) '底栏头像',
   ];
   return items.isEmpty ? '默认快捷操作与本地关注账号' : items.join(' · ');
 }

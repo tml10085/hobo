@@ -216,21 +216,9 @@ class _RelationsPageState extends State<RelationsPage> {
                 u,
           ];
     final isOwn = _isOwnFollowing;
-    final topBar = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 8),
-          child: SearchField(
-            controller: _search,
-            hintText: '搜索昵称、备注或简介',
-            onChanged: (_) {},
-            onSubmitted: () {},
-          ),
-        ),
-        if (isOwn && _diff != null && _diff!.hasChanges)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    final diffBanner = isOwn && _diff != null && _diff!.hasChanges
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: HoboCard(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               onPressed: () => unawaited(_showDiffSheet(_diff!)),
@@ -242,9 +230,8 @@ class _RelationsPageState extends State<RelationsPage> {
                 ),
               ),
             ),
-          ),
-      ],
-    );
+          )
+        : null;
 
     return HoboPage(
       title: widget.commonOnly ? '共同关注' : '${widget.name}的$title',
@@ -260,44 +247,50 @@ class _RelationsPageState extends State<RelationsPage> {
           onPressed: _controller.refresh,
         ),
       ],
-      body: Column(
-        children: [
-          topBar,
-          Expanded(
-            child: lower.isNotEmpty
-                ? filtered.isEmpty
-                    ? HoboEmpty(
-                        title: '未在已加载列表中找到「$_query」',
-                        message: _controller.atEnd
-                            ? '可尝试在发现页全局搜索用户'
-                            : '往下滚动加载更多后再搜',
-                      )
-                    : ListView.separated(
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          4,
-                          16,
-                          pageBottomInset(context),
-                        ),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final user = filtered[index];
-                          return UserTile(
-                            user: user,
-                            onTap: () => openUser(context, user),
-                          );
-                        },
-                      )
-                : UserListView(
-                    controller: _controller,
-                    topInset: 4,
-                    onOpen: (user) => openUser(context, user),
-                    emptyTitle: '还没有$title',
-                  ),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(52),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: SearchField(
+            controller: _search,
+            hintText: '搜索昵称、备注或简介',
+            onChanged: (_) {},
+            onSubmitted: () {},
           ),
-        ],
+        ),
       ),
+      body: lower.isNotEmpty
+          ? filtered.isEmpty
+              ? HoboEmpty(
+                  title: '未在已加载列表中找到「$_query」',
+                  message: _controller.atEnd
+                      ? '可尝试在发现页全局搜索用户'
+                      : '往下滚动加载更多后再搜',
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    pageTopInset(context),
+                    16,
+                    pageBottomInset(context),
+                  ),
+                  itemCount: filtered.length + (diffBanner == null ? 0 : 1),
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    if (diffBanner != null && index == 0) return diffBanner;
+                    final user = filtered[index - (diffBanner == null ? 0 : 1)];
+                    return UserTile(
+                      user: user,
+                      onTap: () => openUser(context, user),
+                    );
+                  },
+                )
+          : UserListView(
+              controller: _controller,
+              leading: [?diffBanner],
+              onOpen: (user) => openUser(context, user),
+              emptyTitle: '还没有$title',
+            ),
     );
   }
 }

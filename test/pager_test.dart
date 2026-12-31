@@ -4,10 +4,15 @@ import 'package:hobo/ui/widgets/pager.dart';
 
 /// 800×600 的画布，三页各一块纯色，方便断言翻到了哪一页。
 class _PagerHost extends StatefulWidget {
-  const _PagerHost({required this.onReady, this.disableAnimations = false});
+  const _PagerHost({
+    required this.onReady,
+    this.disableAnimations = false,
+    this.loop = false,
+  });
 
   final ValueChanged<_PagerHostState> onReady;
   final bool disableAnimations;
+  final bool loop;
 
   @override
   State<_PagerHost> createState() => _PagerHostState();
@@ -17,6 +22,7 @@ class _PagerHostState extends State<_PagerHost> with TickerProviderStateMixin {
   late final HoboPagerController controller = HoboPagerController(
     vsync: this,
     count: 3,
+    loop: widget.loop,
   );
   int index = 0;
 
@@ -63,11 +69,13 @@ class _PagerHostState extends State<_PagerHost> with TickerProviderStateMixin {
 Future<_PagerHostState> _pumpHost(
   WidgetTester tester, {
   bool disableAnimations = false,
+  bool loop = false,
 }) async {
   late _PagerHostState host;
   await tester.pumpWidget(
     _PagerHost(
       disableAnimations: disableAnimations,
+      loop: loop,
       onReady: (state) => host = state,
     ),
   );
@@ -279,6 +287,26 @@ void main() {
 
       expect(host.index, 1);
       expect(host.controller.page, 1);
+    });
+
+    testWidgets('循环模式：第一页往右滑绕到最后一页，最后一页往左滑绕回第一页', (
+      tester,
+    ) async {
+      final host = await _pumpHost(tester, loop: true);
+
+      // 第一页往右滑：落到最后一页，落格回调给的是真实页号 2。
+      await tester.drag(find.byType(HoboPager), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(host.index, 2);
+      expect(host.controller.page, closeTo(2, 0.01));
+      expect(host.controller.nearest, 2);
+
+      // 最后一页往左滑：绕回第一页。
+      await tester.drag(find.byType(HoboPager), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(host.index, 0);
+      expect(host.controller.page, closeTo(0, 0.01));
+      expect(host.controller.nearest, 0);
     });
   });
 }

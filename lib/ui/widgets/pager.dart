@@ -16,7 +16,9 @@ class HoboPagerController extends ChangeNotifier {
     required TickerProvider vsync,
     int initialPage = 0,
     int count = 1,
-  }) : _count = math.max(1, count),
+    bool loop = false,
+  }) : _loop = loop,
+       _count = math.max(1, count),
        _dragOrigin = initialPage.toDouble(),
        _pos = ContinuousSpring(vsync, initialPage.toDouble(), rest: 8e-4) {
     _pos.addListener(notifyListeners);
@@ -47,6 +49,26 @@ class HoboPagerController extends ChangeNotifier {
   bool _dragging = false;
   double _dragOrigin;
 
+  /// 是否首尾相接：左右滑过头会从另一侧绕回来，而不是停在两端。
+  bool get loop => _loop;
+  bool _loop;
+
+  /// 运行中切换首尾相接（例如「左右滑动切换底栏页面」开关变了）。
+  /// 可在 build 期间调用：只归一化位置，不通知监听者。
+  set loop(bool value) {
+    if (value == _loop) return;
+    _loop = value;
+    if (!value) {
+      // 关掉循环时若停在虚拟页（-1 / count），落回等价的实际页。
+      final current = _pos.value;
+      if (current < 0 || current > maxPage) {
+        final wrapped = _wrapPage(current).roundToDouble().clamp(0.0, maxPage);
+        _dragOrigin = wrapped;
+        _pos.jumpTo(wrapped);
+      }
+    }
+  }
+
   /// 连续页位置：滑块与页面都读它。
   double get page => _pos.value;
 
@@ -54,7 +76,12 @@ class HoboPagerController extends ChangeNotifier {
   double get targetPage => _pos.target;
 
   /// 离当前页位置最近的一页，横滑途中高亮用它。
-  int get nearest => _pos.value.round().clamp(0, _count - 1);
+  int get nearest =>
+      loop ? _wrapIndex(_pos.value.round()) : _pos.value.round().clamp(0, _count - 1);
+
+  int _wrapIndex(int index) => ((index % _count) + _count) % _count;
+
+  double _wrapPage(double page) => ((page % _count) + _count) % _count;
 
   int get count => _count;
   double get maxPage => math.max(1, _count) - 1.0;
@@ -65,18 +92,51 @@ class HoboPagerController extends ChangeNotifier {
   /// 段数变了（栏目设置改过、分组加载完）。只收紧范围，不动当前动画：
   /// 这个方法会在 build 期间被调用，通知监听者会撞上「帧内调度重建」。
   void setCount(int count) {
-    _count = math.max(1, count);
-    if (_pos.value > maxPage) _pos.jumpTo(maxPage);
+    final next = math.max(1, count);
+    if (next == _count) return;
+    _count = next;
+    if (loop) {
+      final current = _pos.value;
+      if (!_dragging && !_pos.isAnimating && (current < 0 || current >= _count)) {
+        _pos.jumpTo(_wrapPage(current));
+      }
+    } else if (_pos.value > maxPage) {
+      _pos.jumpTo(maxPage);
+    }
   }
 
   void jumpToPage(int index) {
     _dragging = false;
-    final target = index.clamp(0, _count - 1).toDouble();
+    final target = loop
+        ? _wrapIndex(index).toDouble()
+        : index.clamp(0, _count - 1).toDouble();
     _dragOrigin = target;
     _pos.jumpTo(target);
   }
 
   void goToPage(int index, {double velocity = 0, bool animate = true}) {
+    if (loop) {
+      final resolved = _wrapIndex(index);
+      final dest = resolved.toDouble();
+      final current = _pos.target;
+      // 当前（或正奔向的）位置已经是等价页：保留连续动画，别反向绕一圈。
+      final same = _wrapIndex(current.round()) == resolved;
+      _dragging = false;
+      if (!animate) {
+        // 停止动画时顺手把虚拟页（-1 / count）归一成实际页号。
+        _dragOrigin = dest;
+        _pos.jumpTo(dest);
+        return;
+      }
+      if (same) {
+        _dragOrigin = current;
+        if (!_pos.isAnimating && current != dest) _pos.jumpTo(dest);
+        return;
+      }
+      _dragOrigin = dest;
+      _pos.springTo(dest, travelSpring, initialVelocity: velocity);
+      return;
+    }
     final target = index.clamp(0, _count - 1).toDouble();
     _dragging = false;
     _dragOrigin = target;
@@ -90,13 +150,17 @@ class HoboPagerController extends ChangeNotifier {
   /// 手指按住：从这里开始算「本次手势的起点页」，松手时用它兜住最多一页的位移。
   void beginDrag() {
     _dragging = true;
-    _dragOrigin = _pos.target;
+    _dragOrigin = loop ? _pos.value : _pos.target;
   }
 
   /// 跟手：位置直接写进来（单位是页），两端外侧走橡皮筋阻尼。
   void dragTo(double page, {double velocity = 0, bool animate = true}) {
     _dragging = true;
-    final target = _rubberBand(page);
+    // 循环模式允许位置短暂落在 [-1, count]：滑块与页面按环形副本连续绘制，
+    // 松手后再归一化；这样拖到边界不会突然跳到另一端。
+    final target = loop
+        ? page.clamp(-1.0, _count.toDouble())
+        : _rubberBand(page);
     if (!animate) {
       _pos.jumpTo(target.clamp(0.0, maxPage));
       return;
@@ -123,6 +187,20 @@ class HoboPagerController extends ChangeNotifier {
     }
     if (limitToNeighbor) {
       target = target.clamp(origin - 1, origin + 1);
+    }
+    if (loop) {
+      // 目标可以落到 -1 或 count：先让弹簧朝虚拟位置滑过边界，停稳后再归一化。
+      final landed = _wrapIndex(target);
+      if (!animate) {
+        _pos.jumpTo(target.toDouble());
+        return landed;
+      }
+      _pos.springTo(
+        target.toDouble(),
+        travelSpring,
+        initialVelocity: velocity.clamp(-16.0, 16.0),
+      );
+      return landed;
     }
     target = target.clamp(0, _count - 1);
     if (!animate) {
@@ -274,8 +352,25 @@ class _HoboPagerState extends State<HoboPager> {
   /// 只在跟手滑行时上报：点胶囊那种跨好几格的弹簧会依次路过中间各页，
   /// 一路挂上去等于把没去的栏目全部请求一遍。
   void _onTick() {
-    if (!widget.controller.isDragging) return;
-    final near = widget.controller.nearest;
+    final controller = widget.controller;
+    if (controller.loop) {
+      final page = controller.page;
+      final virtual = page < 0 || page >= controller.count;
+      if (virtual && !controller.isDragging && !controller.isAnimating) {
+        // 循环滑动停在虚拟页（-1 / count）：帧末归一到等价的实际页，
+        // 胶囊滑块与当前索引才对得上；画面上是同一页，不会闪。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final c = widget.controller;
+          if (c.isDragging || c.isAnimating) return;
+          final p = c.page;
+          if (p < 0 || p >= c.count) c.jumpToPage(c.nearest);
+        });
+        return;
+      }
+    }
+    if (!controller.isDragging) return;
+    final near = controller.nearest;
     if (near == _reported) return;
     _reported = near;
     final callback = widget.onNeedsPage;
@@ -337,6 +432,8 @@ class _HoboPagerState extends State<HoboPager> {
 
   bool _atEdgeToward(double dx) {
     final controller = widget.controller;
+    // 首尾相接的分页没有尽头，永远自己接着滑。
+    if (controller.loop) return false;
     const eps = 0.02;
     if (dx > 0) return controller.page <= eps;
     return controller.page >= controller.maxPage - eps;
@@ -371,12 +468,15 @@ class _HoboPagerState extends State<HoboPager> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final loop = controller.loop;
     return LayoutBuilder(
       builder: (context, constraints) {
         _width = constraints.maxWidth;
         Widget content = ListenableBuilder(
           listenable: controller,
-          builder: (context, _) => _buildPages(controller.page),
+          builder: (context, _) => loop
+              ? _buildLoopPages(controller.page, widget.children.length)
+              : _buildPages(controller.page),
         );
         if (widget.acceptsChildOverscroll) {
           content = _PagerHandoffScope(pager: this, child: content);
@@ -408,6 +508,45 @@ class _HoboPagerState extends State<HoboPager> {
           for (var i = 0; i < count; i++)
             _slot(i, page, activeIndex == i, (i - page).abs() < 1.0),
         ],
+      ),
+    );
+  }
+
+  /// 循环模式：每一页都留在树里（保留滚动位置与数据），按离当前连续位置
+  /// 最近的一份环形副本定位；越界时同一页会从另一侧出现，不会跳变。
+  Widget _buildLoopPages(double page, int count) {
+    final activeIndex = widget.controller.nearest;
+    return ClipRect(
+      clipBehavior: widget.clipBehavior,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < count; i++)
+            _loopSlot(i, page, activeIndex == i),
+        ],
+      ),
+    );
+  }
+
+  Widget _loopSlot(int index, double page, bool active) {
+    final count = widget.children.length;
+    final turns = ((page - index) / count).round();
+    final copy = index + turns * count;
+    final distance = copy - page;
+    final near = distance.abs() < 1.0;
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !near || !active,
+        child: Offstage(
+          offstage: !near,
+          child: TickerMode(
+            enabled: near,
+            child: Transform.translate(
+              offset: Offset(distance * _width, 0),
+              child: RepaintBoundary(child: widget.children[index]),
+            ),
+          ),
+        ),
       ),
     );
   }

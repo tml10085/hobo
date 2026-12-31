@@ -26,6 +26,7 @@ Future<({Settings settings, Store store, Repo repo, Directory tmp})> _pumpApp(
 }) async {
   SharedPreferences.setMockInitialValues({
     'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
     'font_scale': textScale,
     'notify_interval': 0,
     'auto_check_update': false,
@@ -329,9 +330,14 @@ void main() {
           textScale: scale,
           initialPrefs: {'ui_style': UiStyle.material3.index},
         );
-        final barRect = tester.getRect(find.byType(NavigationBar));
+        final bar = find.byType(NavigationBar);
+        final barRect = tester.getRect(bar);
         final fabRect = tester.getRect(find.byType(FloatingActionButton));
         expect(barRect.width, closeTo(size.width, 0.5));
+        expect(
+          barRect.height,
+          closeTo(NavigationDock.heightOf(tester.element(bar)), 0.5),
+        );
         expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
         expect(find.byType(NavigationDock), findsNothing);
       }
@@ -355,31 +361,155 @@ void main() {
             'm3_dock_layout': M3DockLayout.floating.indexValue,
           },
         );
-        final barRect = tester.getRect(find.byType(M3FloatingNavigationBar));
+        final bar = find.byType(M3FloatingNavigationBar);
+        final barRect = tester.getRect(bar);
         final fabRect = tester.getRect(find.byType(FloatingActionButton));
-        expect(barRect.height, closeTo(m3FloatingBarHeight, 0.5));
+        expect(
+          barRect.height,
+          closeTo(NavigationDock.heightOf(tester.element(bar)), 0.5),
+        );
         expect(barRect.width, closeTo(dockBarWidthFor(size.width, 4), 0.5));
         expect(barRect.center.dx, closeTo(size.width / 2, 0.5));
         expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
       }
     });
 
-    testWidgets('双风格平板侧栏宽 80dp（M3）vs 48dp（Prism）', (tester) async {
-      await _pumpApp(
-        tester,
-        size: const Size(1280, 800),
-        initialPrefs: {'ui_style': UiStyle.material3.index},
-      );
-      final m3Rail = tester.getSize(find.byType(NavigationSidebar));
-      expect(m3Rail.width, closeTo(m3RailCompactWidth, 0.5));
+    testWidgets('双风格平板侧栏统一为 76dp 宽并带顶部快捷区与右下角 FAB', (tester) async {
+      for (final style in UiStyle.values) {
+        await _pumpApp(
+          tester,
+          size: const Size(1280, 800),
+          initialPrefs: {'ui_style': style.index},
+        );
+        final rail = tester.getRect(find.byType(NavigationSidebar));
+        expect(rail.width, closeTo(railCompactWidth, 0.5));
+        final sidebar = tester.widget<NavigationSidebar>(
+          find.byType(NavigationSidebar),
+        );
+        expect(sidebar.leadingActions.length, 3);
+        final fab = tester.getRect(find.byKey(const ValueKey('shell-fab')));
+        expect(fab.right, closeTo(1280 - 16, 0.5));
+        expect(fab.bottom, closeTo(800 - 16, 0.5));
+        expect(fab.left, greaterThan(rail.right));
+      }
+    });
+  });
 
-      await _pumpApp(
+  group('液态玻璃 FAB', () {
+    testWidgets('首页发微博 FAB：Prism 液态玻璃开启时是玻璃面板，关闭后退回 FloatingActionButton', (
+      tester,
+    ) async {
+      final data = await _pumpApp(
         tester,
-        size: const Size(1280, 800),
+        loggedIn: true,
         initialPrefs: {'ui_style': UiStyle.prism.index},
       );
-      final prismRail = tester.getSize(find.byType(NavigationSidebar));
-      expect(prismRail.width, closeTo(railCompactWidth, 0.5));
+      final fab = find.byType(HoboGlassFab);
+      expect(fab, findsOneWidget);
+      final glassFinder = find.descendant(
+        of: fab,
+        matching: find.byType(LiquidGlass),
+      );
+      expect(glassFinder, findsOneWidget);
+      expect(
+        find.descendant(of: fab, matching: find.byType(FloatingActionButton)),
+        findsNothing,
+      );
+      expect(tester.widget<HoboGlassFab>(fab).onLongPress, isNotNull);
+
+      final scheme = tester.element(fab).colorScheme;
+      final glass = tester.widget<LiquidGlass>(glassFinder);
+      expect(
+        glass.style.tint,
+        scheme.primary.withValues(alpha: HoboGlassFab.standardFrostAlpha),
+      );
+      expect(glass.style.blur, closeTo(HoboGlassFab.standardFrostBlur, 0.01));
+      expect(glass.borderRadius, BorderRadius.circular(28));
+      final glassRect = tester.getRect(glassFinder);
+      expect(glassRect.width, closeTo(56, 0.5));
+      expect(glassRect.height, closeTo(56, 0.5));
+
+      // 超高档切换到低模糊通透态。
+      data.settings.applyLiquidGlass(LiquidGlassLevel.ultra);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final ultraGlass = tester.widget<LiquidGlass>(glassFinder);
+      expect(
+        ultraGlass.style.tint,
+        scheme.primary.withValues(alpha: HoboGlassFab.clearTintAlpha),
+      );
+      expect(ultraGlass.style.blur, closeTo(2.5, 0.01));
+
+      // 清透液态玻璃下即使标准档也保持通透折射态并随磨砂/折射滑块变化。
+      data.settings
+        ..applyLiquidGlass(LiquidGlassLevel.standard)
+        ..applyDockGlassStyle(DockGlassPreset.crystal)
+        ..applyDockFrostAmount(0.25)
+        ..applyDockRefractionAmount(0.8);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final crystalGlass = tester.widget<LiquidGlass>(glassFinder);
+      expect(
+        crystalGlass.style.tint,
+        scheme.primary.withValues(alpha: HoboGlassFab.clearTintAlpha),
+      );
+      expect(crystalGlass.style.deepRefraction, isTrue);
+      expect(crystalGlass.style.blur, closeTo(6.0, 0.01));
+      expect(crystalGlass.style.refraction, closeTo(32.0, 0.01));
+
+      data.settings.applyLiquidGlass(LiquidGlassLevel.off);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+        findsNothing,
+      );
+      final fallback = find.descendant(
+        of: fab,
+        matching: find.byType(FloatingActionButton),
+      );
+      expect(fallback, findsOneWidget);
+      expect(
+        tester.widget<FloatingActionButton>(fallback).tooltip,
+        '发微博（长按打开草稿箱）',
+      );
+    });
+
+    testWidgets('M3 下首页发微博 FAB 仍退回 FloatingActionButton', (tester) async {
+      final data = await _pumpApp(
+        tester,
+        loggedIn: true,
+        initialPrefs: {'ui_style': UiStyle.material3.index},
+      );
+      expect(data.settings.liquidGlass, LiquidGlassLevel.standard);
+      final fab = find.byType(HoboGlassFab);
+      expect(fab, findsOneWidget);
+      expect(
+        find.descendant(of: fab, matching: find.byType(LiquidGlass)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: fab, matching: find.byType(FloatingActionButton)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('关闭发帖 FAB 开关后首页隐藏发微博 FAB，重新开启后恢复', (tester) async {
+      final data = await _pumpApp(
+        tester,
+        loggedIn: true,
+        initialPrefs: {'ui_style': UiStyle.prism.index},
+      );
+      expect(find.byType(HoboGlassFab), findsOneWidget);
+
+      data.settings.applyShowComposeFab(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(HoboGlassFab), findsNothing);
+      expect(find.byKey(const ValueKey('shell-fab')), findsNothing);
+
+      data.settings.applyShowComposeFab(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(HoboGlassFab), findsOneWidget);
     });
   });
 
@@ -411,5 +541,16 @@ void main() {
       expect(find.byType(NavigationSidebar), findsNothing);
       expect(find.byType(TwoPaneScaffold), findsNothing);
     });
+  });
+
+  testWidgets('fork 不弹上游的软件交流群提示', (tester) async {
+    await _pumpApp(
+      tester,
+      initialPrefs: {'community_group_prompt_seen': false},
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('软件交流群'), findsNothing);
+    expect(find.textContaining('1015923440'), findsNothing);
   });
 }

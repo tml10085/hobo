@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../../data/models.dart';
 import '../theme.dart' show formatCount;
 import 'capsule.dart';
+import 'common.dart' show HoboBlurBar;
 import 'pager.dart';
 
 /// 个人主页的分类。顺序与微博 App 一致：关于 / 微博 / 相册 / 精选 / 视频 / 赞过。
@@ -92,42 +93,46 @@ class ProfileTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final surface = SurfaceLevel.page.colorOf(scheme);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: surface,
-        border: pinned
-            ? Border(
-                bottom: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  width: 0.5,
-                ),
-              )
-            : null,
-      ),
-      child: SizedBox(
-        height: height,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
-          child: Center(
-            child: HoboCapsule<ProfileTab>(
-              segments: [
-                for (final tab in ProfileTab.values)
-                  (tab, labelOf(tab, weiboCount)),
-              ],
-              value: selected,
-              onChanged: onSelect,
-              pageController: pageController,
-              height: 40,
-              scrollable: true,
-              expand: true,
-              minSegmentWidth: 38,
-              segmentHorizontalPadding: 10,
-            ),
+    final content = SizedBox(
+      height: height,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+        child: Center(
+          child: HoboCapsule<ProfileTab>(
+            segments: [
+              for (final tab in ProfileTab.values)
+                (tab, labelOf(tab, weiboCount)),
+            ],
+            value: selected,
+            onChanged: onSelect,
+            pageController: pageController,
+            height: 40,
+            scrollable: true,
+            expand: true,
+            minSegmentWidth: 38,
+            segmentHorizontalPadding: 10,
           ),
         ),
       ),
     );
+    if (pinned) {
+      return HoboBlurBar(
+        scrolledUnder: true,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+                width: 0.5,
+              ),
+            ),
+          ),
+          child: content,
+        ),
+      );
+    }
+    final surface = SurfaceLevel.page.colorOf(scheme);
+    return ColoredBox(color: surface, child: content);
   }
 }
 

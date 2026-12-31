@@ -21,6 +21,7 @@ Future<({Settings settings, Store store, Repo repo})> _pumpApp(
   SharedPreferences.setMockInitialValues({
     'notify_interval': 0,
     'auto_check_update': false,
+    'community_group_prompt_seen': true,
     ...initialPrefs,
   });
   final prefs = await SharedPreferences.getInstance();

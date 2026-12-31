@@ -80,6 +80,7 @@ class StatusCard extends StatelessWidget {
     this.highlighted = false,
     this.translatedText,
     this.hiddenSuperTopicId,
+    this.quietPress = false,
   });
 
   final Status status;
@@ -132,6 +133,9 @@ class StatusCard extends StatelessWidget {
 
   /// 当前上下文正在浏览的超话容器 ID（在超话详情页内传入，避免重复显示该超话标）。
   final String? hiddenSuperTopicId;
+
+  /// 关闭卡片自身的按压块；扁平列表由外层统一画通栏高亮。
+  final bool quietPress;
 
   @override
   Widget build(BuildContext context) {
@@ -457,6 +461,7 @@ class StatusCard extends StatelessWidget {
         fill: const Color(0x00000000),
         border: BorderSide.none,
         pressScale: 1,
+        quietPress: quietPress || flat,
         child: content,
       );
       // 扁平风格下没有卡片边框：选中 / 高亮改用左侧一道细主色线提示。
@@ -478,6 +483,7 @@ class StatusCard extends StatelessWidget {
       onLongPress: onLongPress,
       padding: const EdgeInsets.all(16),
       selected: selected || highlighted,
+      quietPress: quietPress,
       child: content,
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -48,6 +49,7 @@ Future<ReplySheetResult?> showReplySheet(
     context: context,
     initialHeightFactor: 0.56,
     expandedHeightFactor: 0.88,
+    keepHeightAboveKeyboard: true,
     builder: (_) => _ReplySheet(
       mode: mode,
       status: status,
@@ -78,7 +80,7 @@ class _ReplySheet extends StatefulWidget {
 }
 
 class _ReplySheetState extends State<_ReplySheet>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, KeyboardHeightCapture<_ReplySheet> {
   final TextEditingController _text = TextEditingController();
   final FocusNode _focus = FocusNode();
 
@@ -94,7 +96,11 @@ class _ReplySheetState extends State<_ReplySheet>
   );
 
   Store? _store;
+  HalfSheetController? _sheet;
   Animation<double>? _routeAnim;
+  Timer? _panelClearTimer;
+  bool _panelPendingClear = false;
+  double _reportedPanelHeight = 0;
   bool _focusRequested = false;
   bool _showEmoji = false;
   bool _submitting = false;
@@ -152,6 +158,7 @@ class _ReplySheetState extends State<_ReplySheet>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _store = context.read<Store>();
+    _sheet = HalfSheetScope.maybeOf(context);
     final nextAnim = HalfSheetScope.maybeOf(context)?.routeAnimation;
     if (!identical(nextAnim, _routeAnim)) {
       _routeAnim?.removeListener(_maybeAutoFocus);
@@ -159,10 +166,12 @@ class _ReplySheetState extends State<_ReplySheet>
       _routeAnim?.addListener(_maybeAutoFocus);
     }
     _maybeAutoFocus();
+    _syncBottomPanel();
   }
 
   @override
   void dispose() {
+    _panelClearTimer?.cancel();
     _routeAnim?.removeListener(_maybeAutoFocus);
     _saveDraftSync();
     _text.removeListener(_onTextChanged);
@@ -208,6 +217,52 @@ class _ReplySheetState extends State<_ReplySheet>
         return;
       }
       _focus.requestFocus();
+    });
+  }
+
+  double get _currentKeyboardHeight {
+    final media = MediaQuery.maybeOf(context);
+    final mediaKeyboard = media?.viewInsets.bottom ?? 0.0;
+    return math.max(mediaKeyboard, HalfSheetKeyboard.of(context));
+  }
+
+  /// 表情面板总高度（内容 + 底部安全区）。与键盘等高，切换时顶部不跳动。
+  double _emojiPanelTotal(double bottomPad) =>
+      emojiPanelHeight(224, bottomPad) + bottomPad;
+
+  void _reportPanelHeight(double height) {
+    _reportedPanelHeight = height;
+    _sheet?.setBottomPanel(height);
+  }
+
+  /// 键盘高度变化时同步底部占位：表情面板把键盘高度作为占位上报宿主。
+  void _syncBottomPanel() {
+    if (!_showEmoji) {
+      if (_panelPendingClear) {
+        final keyboard = _currentKeyboardHeight;
+        // 等键盘完全升起到表情面板高度再清占位，避免切换时顶部先塌再升。
+        if (keyboard > 0 && keyboard >= _reportedPanelHeight - 0.5) {
+          _panelPendingClear = false;
+          _panelClearTimer?.cancel();
+          _panelClearTimer = null;
+          _reportedPanelHeight = 0;
+          // 当前仍在依赖变更 / 构建阶段，等这一帧结束再把占位清零。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _sheet?.setBottomPanel(0);
+          });
+        }
+      }
+      return;
+    }
+    final target = _emojiPanelTotal(MediaQuery.paddingOf(context).bottom);
+    if ((target - _reportedPanelHeight).abs() <= 0.5) return;
+    // didChangeDependencies 阶段不能触达祖先的 notifier，等这一帧结束再上报。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_showEmoji) return;
+      final latest = _emojiPanelTotal(MediaQuery.paddingOf(context).bottom);
+      if ((latest - _reportedPanelHeight).abs() <= 0.5) return;
+      _reportPanelHeight(latest);
     });
   }
 
@@ -267,13 +322,27 @@ class _ReplySheetState extends State<_ReplySheet>
     final disabled = context.disableAnimations;
     setState(() => _showEmoji = show);
     if (show) {
+      _panelPendingClear = false;
+      _panelClearTimer?.cancel();
+      _panelClearTimer = null;
       _focus.unfocus();
+      final bottomPad = MediaQuery.paddingOf(context).bottom;
+      _reportPanelHeight(_emojiPanelTotal(bottomPad));
       if (disabled) {
         _emojiAnim.value = 1.0;
       } else {
         _emojiAnim.forward();
       }
     } else {
+      // 表情面板收起后，键盘会升起接替它的高度。先保留占位，
+      // 等键盘到位（或超时）再清掉，保证弹窗顶部不跳动。
+      _panelPendingClear = true;
+      _panelClearTimer?.cancel();
+      _panelClearTimer = Timer(const Duration(milliseconds: 400), () {
+        if (!mounted || _showEmoji) return;
+        _panelPendingClear = false;
+        _reportPanelHeight(0);
+      });
       if (disabled) {
         _emojiAnim.value = 0.0;
       } else {
@@ -397,6 +466,68 @@ class _ReplySheetState extends State<_ReplySheet>
     }
   }
 
+  Widget _buildImagePreview(ColorScheme scheme) {
+    return SizedBox(
+      key: const ValueKey('reply-sheet-image-preview'),
+      height: 88,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            shape: AppShape.all(context.corner(AppCorner.sm)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      context.corner(AppCorner.sm),
+                    ),
+                    child: Image.memory(
+                      _imageBytes!,
+                      width: 72,
+                      height: 72,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: GestureDetector(
+                      key: const ValueKey('reply-sheet-image-remove'),
+                      onTap: () => setState(() {
+                        _pickedImage = null;
+                        _imageBytes = null;
+                      }),
+                      child: Container(
+                        width: 20,
+                        height: 20,
+                        alignment: Alignment.center,
+                        decoration: const ShapeDecoration(
+                          color: Color(0xB3000000),
+                          shape: AppShape.full,
+                        ),
+                        child: const GlyphIcon(
+                          Glyphs.close,
+                          size: 11,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
@@ -493,10 +624,9 @@ class _ReplySheetState extends State<_ReplySheet>
                 quoteAuthor.isEmpty ? quoteBody : '@$quoteAuthor：$quoteBody',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  color: scheme.onSurfaceVariant,
-                  height: 1.35,
-                ),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant, height: 1.35),
               ),
             ),
           ),
@@ -507,81 +637,47 @@ class _ReplySheetState extends State<_ReplySheet>
               _error!,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyle.caption1.of(context).copyWith(
-                color: scheme.error,
-              ),
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: scheme.error),
             ),
           ),
+        // 编辑区：上半固定图片预览区，下半文本区。两者上下排布，
+        // 图片不再用 Stack 叠在输入框上，键盘弹出也不会遮住正文。
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
-              controller: _text,
-              focusNode: _focus,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              decoration: InputDecoration.collapsed(
-                hintText: switch (widget.mode) {
-                  ReplySheetMode.comment => '写下你的评论…',
-                  ReplySheetMode.reply => '回复…',
-                  ReplySheetMode.repost => '说点什么（可留空）…',
-                },
+          child: Column(
+            children: [
+              if (_imageBytes != null && widget.mode != ReplySheetMode.repost)
+                _buildImagePreview(scheme),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    decoration: InputDecoration.collapsed(
+                      hintText: switch (widget.mode) {
+                        ReplySheetMode.comment => '写下你的评论…',
+                        ReplySheetMode.reply => '回复…',
+                        ReplySheetMode.repost => '说点什么（可留空）…',
+                      },
+                    ),
+                    style: AppTextStyle.body
+                        .of(context)
+                        .copyWith(
+                          fontSize: 16,
+                          height: 1.48,
+                          color: scheme.onSurface,
+                        ),
+                  ),
+                ),
               ),
-              style: AppTextStyle.body.of(context).copyWith(
-                fontSize: 16,
-                height: 1.48,
-                color: scheme.onSurface,
-              ),
-            ),
+            ],
           ),
         ),
-        if (_imageBytes != null && widget.mode != ReplySheetMode.repost)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      context.corner(AppCorner.sm),
-                    ),
-                    child: Image.memory(
-                      _imageBytes!,
-                      width: 72,
-                      height: 72,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  Positioned(
-                    right: 2,
-                    top: 2,
-                    child: GestureDetector(
-                      onTap: () => setState(() {
-                        _pickedImage = null;
-                        _imageBytes = null;
-                      }),
-                      child: Container(
-                        width: 20,
-                        height: 20,
-                        alignment: Alignment.center,
-                        decoration: const ShapeDecoration(
-                          color: Color(0xB3000000),
-                          shape: AppShape.full,
-                        ),
-                        child: const GlyphIcon(
-                          Glyphs.close,
-                          size: 11,
-                          color: Color(0xFFFFFFFF),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         if (_trigger != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
@@ -649,9 +745,9 @@ class _ReplySheetState extends State<_ReplySheet>
                 ),
               IconButton(
                 onPressed: () => _setEmoji(!_showEmoji),
-                tooltip: '表情',
+                tooltip: _showEmoji ? '键盘' : '表情',
                 icon: GlyphIcon(
-                  HoboGlyphs.emoji,
+                  _showEmoji ? HoboGlyphs.keyboard : HoboGlyphs.emoji,
                   size: 22,
                   color: _showEmoji ? scheme.primary : scheme.onSurfaceVariant,
                 ),
@@ -677,9 +773,9 @@ class _ReplySheetState extends State<_ReplySheet>
               const Spacer(),
               Text(
                 '${_text.text.length}',
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           ),
@@ -688,8 +784,14 @@ class _ReplySheetState extends State<_ReplySheet>
           sizeFactor: _emojiCurve,
           alignment: Alignment.topCenter,
           child: WeiboEmojiPanel(
-            height: 224,
+            height: emojiPanelHeight(224, bottomPad),
             bottomPadding: bottomPad,
+            // 弹窗自身已铺玻璃材质时，表情面板保持透明避免盖出不透明色块。
+            backgroundColor: (context.isM3
+                    ? context.isM3GlassOn
+                    : LiquidGlassScope.of(context))
+                ? const Color(0x00000000)
+                : null,
             onSelect: (phrase) => insertTextAtCursor(_text, phrase),
           ),
         ),
@@ -757,11 +859,15 @@ class _TogglePill extends StatelessWidget {
               ],
               Text(
                 label,
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  fontSize: 12,
-                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(
+                      fontSize: 12,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
               ),
             ],
           ),

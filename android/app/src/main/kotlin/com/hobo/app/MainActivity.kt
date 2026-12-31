@@ -17,6 +17,7 @@ import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaCodecList
 import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
 import android.net.ConnectivityManager
@@ -28,12 +29,14 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Rational
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.renderer.FlutterRenderer
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.Locale
@@ -68,6 +71,24 @@ class MainActivity : FlutterActivity() {
     private var initialIntentConsumed = false
     private val storageRequestCode = 0x4d44
 
+    // 麒麟 SoC 的 OMX.hisi AVC 解码器要的输出缓冲比 Flutter 默认 ImageReader 纹理面能给的多
+    // （setBufferCount 返回 EINVAL），ExoPlayer 初始化就失败：`MediaCodecVideoRenderer error
+    // ... format_supported=YES`（flutter#166481 / #188560）。引擎只对 API <= 29 的 HUAWEI
+    // 自动回退，这里在视频控制器初始化期间临时改走 SurfaceTexture，见 Dart 侧
+    // VideoDeviceControl.withGlVideoTexture；它一结束就把开关关回去，别波及平台视图。
+    private val needsGlTextureForVideo: Boolean by lazy {
+        Build.VERSION.SDK_INT > Build.VERSION_CODES.Q && hasHiSiliconAvcDecoder
+    }
+
+    private val hasHiSiliconAvcDecoder: Boolean by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                codec.name.contains("hisi", ignoreCase = true) &&
+                    codec.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
+            }
+        }.getOrDefault(false)
+    }
+
     // ColorOS / HyperOS / OriginOS 等国产 ROM 默认可能不派发 onBackStarted /
     // onBackProgressed；在未确认原生可用时，仅在「可返回且开启手势」时对左右
     // 边缘 200dp 拇指区启用手势避让，把滑动交给 Flutter 应用内兜底识别器。
@@ -78,6 +99,7 @@ class MainActivity : FlutterActivity() {
     // 成功就永久撤销。原有 nativeBackProgressDetected 只保留诊断含义。
     private var predictiveBackArmed = true
     private var predictiveBackNativeUsable = false
+    private var predictiveBackTouchY = -1f
     private var nativeBackProgressDetected = false
     private var exclusionLayoutListener: View.OnLayoutChangeListener? = null
 
@@ -90,6 +112,31 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestHighRefreshRate()
+    }
+
+    /**
+     * 系统只允许单侧申报 200dp 的排除区，不能一次覆盖整屏。手指按下时记下
+     * 它的纵向位置，把合法的排除窗口移到那里；下一次从该高度边缘起手，
+     * Flutter 的整屏兜底识别器就能接到跟手事件（#33）。
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            predictiveBackEdgeCompat &&
+            predictiveBackEnabled &&
+            predictiveBackCanPop &&
+            predictiveBackArmed &&
+            !predictiveBackNativeUsable
+        ) {
+            val height = window?.decorView?.height ?: 0
+            if (height > 0) {
+                val y = ev.y.coerceIn(0f, height.toFloat())
+                if (predictiveBackTouchY < 0f || kotlin.math.abs(y - predictiveBackTouchY) >= 1f) {
+                    predictiveBackTouchY = y
+                    updatePredictiveBackExclusion()
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     /**
@@ -307,6 +354,12 @@ class MainActivity : FlutterActivity() {
                         "setBackgroundAudio" -> {
                             val enabled = call.argument<Boolean>("enabled") ?: false
                             configureBackgroundAudio(enabled)
+                            result.success(null)
+                        }
+                        "setGlVideoTexture" -> {
+                            val enabled = call.argument<Boolean>("enabled") ?: false
+                            FlutterRenderer.debugForceSurfaceProducerGlTextures =
+                                enabled && needsGlTextureForVideo
                             result.success(null)
                         }
                         "captureFrame" -> {
@@ -829,8 +882,13 @@ class MainActivity : FlutterActivity() {
         val stripWidth = (24f * density).toInt().coerceAtMost(width)
         val maxExcludeHeight = (200f * density).toInt()
         val rectHeight = maxExcludeHeight.coerceAtMost(height)
-        val centerY = (height * 0.62f).toInt()
-        val top = (centerY - rectHeight / 2).coerceIn(0, (height - rectHeight).coerceAtLeast(0))
+        val focusY = if (predictiveBackTouchY >= 0f) {
+            predictiveBackTouchY
+        } else {
+            height * 0.62f
+        }
+        val top = (focusY - rectHeight / 2f).toInt()
+            .coerceIn(0, (height - rectHeight).coerceAtLeast(0))
         // 左右两缘都留：左手模式、RTL 与右缘左滑返回同样能拿到跟手。
         val rects = arrayListOf(Rect(0, top, stripWidth, top + rectHeight))
         if (width > stripWidth * 2) {

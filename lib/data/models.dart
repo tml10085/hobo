@@ -4168,6 +4168,22 @@ String formatWeiboTimeExact(String? raw) {
   return '${date.year}-$month-$day $clock';
 }
 
+/// 完整发布时间：始终输出 `YYYY-MM-DD HH:mm`（如 `2026-12-29 15:12`）。
+///
+/// 长图等需要「准确时间」而不要「刚刚 / N分钟前」相对表述的场景使用；
+/// 原始时间为空或无法解析时返回空串。
+String formatWeiboTimeFull(String? raw) {
+  final millis = weiboTimeMillis(raw);
+  if (millis == null) return '';
+  final date = DateTime.fromMillisecondsSinceEpoch(millis);
+  final year = date.year.toString().padLeft(4, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  final hour = date.hour.toString().padLeft(2, '0');
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '$year-$month-$day $hour:$minute';
+}
+
 /// 卡片上写的是「刚刚 / N分钟前 / N小时前」这类相对时间时，才需要再补一条准确时间。
 bool isRelativeWeiboTime(String? raw) {
   final millis = weiboTimeMillis(raw);

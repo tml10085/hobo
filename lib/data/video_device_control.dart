@@ -98,6 +98,39 @@ abstract final class VideoDeviceControl {
   static bool get isSupported =>
       debugEnabledOverride ?? (hoboRuntimeIsAndroid || hoboIsIOS);
 
+  static int _glVideoTextureLeases = 0;
+
+  /// 华为麒麟（HarmonyOS 4.2/4.3 等，Android 12 起）的 `OMX.hisi.*` 硬件解码器无法把
+  /// 输出写进 Flutter 默认的 ImageReader 纹理面：分配输出缓冲失败，ExoPlayer 初始化
+  /// 就报 `MediaCodecVideoRenderer error ... format_supported=YES`（flutter#166481 /
+  /// #188560）。引擎自带的回退只覆盖 API <= 29 的 HUAWEI 设备，所以这里在
+  /// [VideoPlayerController.initialize] 期间临时让引擎改用 SurfaceTexture（GL 纹理）。
+  ///
+  /// 该开关是进程级的：纹理在 initialize 的 create 阶段选定后不再读它，所以初始化一结束
+  /// 就切回默认，避免把 WebView 等平台视图也带到 GL 纹理上（flutter#188303）。原生侧按
+  /// 「有 hisi 的 video/avc 解码器且 API > 29」判断，其他机型是无害的空操作。
+  static Future<T> withGlVideoTexture<T>(Future<T> Function() action) async {
+    if (!isSupported || hoboIsIOS) return action();
+    final lease = ++_glVideoTextureLeases;
+    if (lease == 1) await _setGlVideoTexture(true);
+    try {
+      return await action();
+    } finally {
+      final remaining = --_glVideoTextureLeases;
+      if (remaining == 0) await _setGlVideoTexture(false);
+    }
+  }
+
+  static Future<void> _setGlVideoTexture(bool enabled) async {
+    try {
+      await channel.invokeMethod<void>('setGlVideoTexture', {
+        'enabled': enabled,
+      });
+    } on Object {
+      // 通道不可用时保持默认纹理路径，不阻断播放。
+    }
+  }
+
   static ValueChanged<bool>? _pipListener;
 
   static void setPipListener(ValueChanged<bool>? onChanged) {

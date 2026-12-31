@@ -228,6 +228,21 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   onPressed: () => unawaited(_refresh()),
                 ),
             ],
+      bottom: _items.isEmpty
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: HoboCapsule<_LibraryMediaFilter>(
+                  value: _filter,
+                  onChanged: (v) => setState(() => _filter = v),
+                  segments: [
+                    for (final f in _LibraryMediaFilter.values) (f, f.label),
+                  ],
+                ),
+              ),
+            ),
       body: _buildBody(context),
     );
   }
@@ -244,69 +259,69 @@ class _FavoritesPageState extends State<FavoritesPage> {
       );
     }
     final visible = _visibleItems;
+    final topInset = pageTopInset(context);
+    final side = statusSideOf(context);
+    final hasError = _error != null;
     return HoboRefresh(
       onRefresh: _refresh,
-      topInset: context.appBarInset,
-      child: Column(
-        children: [
-          if (_error != null) _noticeStrip(context),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              _error == null ? pageTopInset(context) : 8,
-              16,
-              8,
-            ),
-            child: HoboCapsule<_LibraryMediaFilter>(
-              value: _filter,
-              onChanged: (v) => setState(() => _filter = v),
-              segments: [
-                for (final f in _LibraryMediaFilter.values) (f, f.label),
+      topInset: topInset,
+      child: visible.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: ClampingScrollPhysics(),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                side,
+                topInset,
+                side,
+                pageBottomInset(context),
+              ),
+              children: [
+                if (hasError) ...[
+                  _noticeStrip(context),
+                  const SizedBox(height: 12),
+                ],
+                const HoboEmpty(
+                  title: '没有匹配的收藏',
+                  message: '换个关键词或筛选类型试试',
+                  icon: HoboGlyphs.star,
+                ),
               ],
+            )
+          : ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                side,
+                topInset,
+                side,
+                pageBottomInset(context),
+              ),
+              itemCount: visible.length + 1 + (hasError ? 1 : 0),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                if (hasError && index == 0) return _noticeStrip(context);
+                final itemIndex = index - (hasError ? 1 : 0);
+                if (itemIndex >= visible.length) return _footer(context);
+                final status = visible[itemIndex];
+                return StatusCard(
+                  status: status,
+                  onOpen: () => openStatus(context, status),
+                  onOpenQuoted: (quoted) => openStatus(context, quoted),
+                  onUser: (user) => openUser(context, user),
+                  onLink: (url) => handleLink(context, url),
+                  onImage: (pics, i) =>
+                      openImages(context, pics: pics, index: i),
+                  onLongPressImage: (pics, i) =>
+                      showImageActions(context, pics: pics, index: i),
+                  onVideo: (videos, index) =>
+                      openVideos(context, videos, index: index),
+                  onEditHistory: () => openStatusEditHistory(context, status),
+                  onQuotedEditHistory: (quoted) =>
+                      openStatusEditHistory(context, quoted),
+                  onLongPress: () => _remove(status),
+                  onFavorite: () => _remove(status),
+                );
+              },
             ),
-          ),
-          Expanded(
-            child: visible.isEmpty
-                ? const HoboEmpty(
-                    title: '没有匹配的收藏',
-                    message: '换个关键词或筛选类型试试',
-                    icon: HoboGlyphs.star,
-                  )
-                : ListView.separated(
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      4,
-                      16,
-                      pageBottomInset(context),
-                    ),
-                    itemCount: visible.length + 1,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      if (index >= visible.length) return _footer(context);
-                      final status = visible[index];
-                      return StatusCard(
-                        status: status,
-                        onOpen: () => openStatus(context, status),
-                        onOpenQuoted: (quoted) => openStatus(context, quoted),
-                        onUser: (user) => openUser(context, user),
-                        onLink: (url) => handleLink(context, url),
-                        onImage: (pics, i) =>
-                            openImages(context, pics: pics, index: i),
-                        onLongPressImage: (pics, i) =>
-                            showImageActions(context, pics: pics, index: i),
-                        onVideo: (videos, index) =>
-                            openVideos(context, videos, index: index),
-                        onEditHistory: () => openStatusEditHistory(context, status),
-                        onQuotedEditHistory: (quoted) =>
-                            openStatusEditHistory(context, quoted),
-                        onLongPress: () => _remove(status),
-                        onFavorite: () => _remove(status),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -314,10 +329,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
   /// 用户看到的是「同步成功但只有最近这些」，实际是这一页根本没拉回来。
   Widget _noticeStrip(BuildContext context) {
     final scheme = context.colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: ShapeDecoration(
           color: scheme.errorContainer.withValues(alpha: 0.55),
           shape: AppShape.md,
@@ -339,8 +352,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   /// 列表末尾：还有下一页就给「加载更多」，到底了就说清是哪种到底。
@@ -519,46 +531,43 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               ],
             ],
+      bottom: _items.isEmpty
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: HoboCapsule<_LibraryMediaFilter>(
+                  value: _filter,
+                  onChanged: (v) => setState(() => _filter = v),
+                  segments: [
+                    for (final f in _LibraryMediaFilter.values) (f, f.label),
+                  ],
+                ),
+              ),
+            ),
       body: _items.isEmpty
           ? const HoboEmpty(
               title: '还没有浏览记录',
               message: '看过的微博会出现在这里',
               icon: HoboGlyphs.clock,
             )
-          : Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    pageTopInset(context),
-                    16,
-                    8,
-                  ),
-                  child: HoboCapsule<_LibraryMediaFilter>(
-                    value: _filter,
-                    onChanged: (v) => setState(() => _filter = v),
-                    segments: [
-                      for (final f in _LibraryMediaFilter.values) (f, f.label),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: visible.isEmpty
-                      ? const HoboEmpty(
-                          title: '没有匹配的历史记录',
-                          message: '换个关键词或筛选类型试试',
-                          icon: HoboGlyphs.clock,
-                        )
-                      : ListView.separated(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            4,
-                            16,
-                            pageBottomInset(context),
-                          ),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
+          : visible.isEmpty
+          ? const HoboEmpty(
+              title: '没有匹配的历史记录',
+              message: '换个关键词或筛选类型试试',
+              icon: HoboGlyphs.clock,
+            )
+          : ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                pageTopInset(context),
+                16,
+                pageBottomInset(context),
+              ),
+              itemCount: visible.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
                             final item = visible[index];
                             return HoboCard(
                               onPressed: () =>
@@ -655,9 +664,6 @@ class _HistoryPageState extends State<HistoryPage> {
                               ),
                             );
                           },
-                        ),
-                ),
-              ],
             ),
     );
   }
@@ -787,6 +793,21 @@ class _DraftsPageState extends State<DraftsPage> {
             },
           ),
       ],
+      bottom: _items.isEmpty
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(48),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: HoboCapsule<_DraftFilter>(
+                  value: _filter,
+                  onChanged: (v) => setState(() => _filter = v),
+                  segments: [
+                    for (final f in _DraftFilter.values) (f, f.label),
+                  ],
+                ),
+              ),
+            ),
       body: _items.isEmpty
           ? HoboEmpty(
               title: '还没有草稿',
@@ -800,40 +821,22 @@ class _DraftsPageState extends State<DraftsPage> {
                 child: const Text('去发微博'),
               ),
             )
-          : Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    pageTopInset(context),
-                    16,
-                    8,
-                  ),
-                  child: HoboCapsule<_DraftFilter>(
-                    value: _filter,
-                    onChanged: (v) => setState(() => _filter = v),
-                    segments: [
-                      for (final f in _DraftFilter.values) (f, f.label),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: visible.isEmpty
-                      ? const HoboEmpty(
-                          title: '该分类下暂无草稿',
-                          message: '切换其他分类查看',
-                          icon: HoboGlyphs.edit,
-                        )
-                      : ListView.separated(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            4,
-                            16,
-                            pageBottomInset(context),
-                          ),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
+          : visible.isEmpty
+          ? const HoboEmpty(
+              title: '该分类下暂无草稿',
+              message: '切换其他分类查看',
+              icon: HoboGlyphs.edit,
+            )
+          : ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                pageTopInset(context),
+                16,
+                pageBottomInset(context),
+              ),
+              itemCount: visible.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
                             final draft = visible[index];
                             final hasText = draft.text.trim().isNotEmpty;
                             final hasImages = draft.images.isNotEmpty;
@@ -969,9 +972,6 @@ class _DraftsPageState extends State<DraftsPage> {
                               ),
                             );
                           },
-                        ),
-                ),
-              ],
             ),
     );
   }

@@ -22,6 +22,7 @@ class RepliesPage extends StatefulWidget {
     required this.statusId,
     required this.mid,
     required this.comment,
+    this.status,
     this.authorId = '',
     this.focusReplyId,
     this.resolveRoot = false,
@@ -30,6 +31,9 @@ class RepliesPage extends StatefulWidget {
   final String statusId;
   final String mid;
   final Comment comment;
+
+  /// 评论所属的原微博。通知直达时即使楼层评论还在回源，也能生成评论长图。
+  final Status? status;
   final String authorId;
 
   /// 从回复通知进来时要定位的那条楼中楼回复 id。
@@ -218,8 +222,7 @@ class _RepliesPageState extends State<RepliesPage> {
     final offset = (reveal - topChrome)
         .clamp(position.minScrollExtent, position.maxScrollExtent)
         .toDouble();
-    final reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     unawaited(
       position.animateTo(
         offset,
@@ -325,10 +328,11 @@ class _RepliesPageState extends State<RepliesPage> {
   Widget build(BuildContext context) {
     final ownUid = context.read<Repo>().session?.uid ?? '';
     final total = _total > 0 ? _total : _root.replyCount;
-    final (:commentStyle, :commentSpacing) = context.select<
-      Settings,
-      ({CommentStyle commentStyle, double commentSpacing})
-    >((s) => (commentStyle: s.commentStyle, commentSpacing: s.commentSpacing));
+    final (:commentStyle, :commentSpacing) = context
+        .select<Settings, ({CommentStyle commentStyle, double commentSpacing})>(
+          (s) =>
+              (commentStyle: s.commentStyle, commentSpacing: s.commentSpacing),
+        );
     BlockMatcher matcher = BlockMatcher.empty;
     try {
       matcher = context.watch<BlockList>().matcher;
@@ -344,8 +348,7 @@ class _RepliesPageState extends State<RepliesPage> {
     final focusReplyId = widget.focusReplyId ?? '';
     Widget buildReplyTile(int index) {
       final reply = visibleReplies[index];
-      final isTarget =
-          focusReplyId.isNotEmpty && reply.id == focusReplyId;
+      final isTarget = focusReplyId.isNotEmpty && reply.id == focusReplyId;
       return CommentTile(
         key: isTarget
             ? _targetReplyKey
@@ -367,6 +370,8 @@ class _RepliesPageState extends State<RepliesPage> {
           onReply: () => _replyTo(reply),
           isOwn: ownUid.isNotEmpty && ownUid == reply.user?.id,
           onDelete: () => _deleteReply(reply),
+          status: widget.status,
+          statusId: widget.statusId,
         ),
         onReply: () => _replyTo(reply),
         onLike: () => _likeComment(reply),
@@ -386,40 +391,42 @@ class _RepliesPageState extends State<RepliesPage> {
                 // 楼层正文还没拉回来（或没找到）就先不摆空块。
                 if (!widget.resolveRoot || _rootReady)
                   CommentTile(
-                  comment: _root,
-                  authorId: widget.authorId,
-                  // 整页下面就是全部回复，原评论里再摆一遍预览会重复。
-                  showReplies: false,
-                  style: commentStyle,
-                  spacing: commentSpacing,
-                  onUser: (user) => openUser(context, user),
-                  onLink: (url) => handleLink(context, url),
-                  onOpenImage: (pics, index) =>
-                      openImages(context, pics: pics, index: index),
-                  onLongPressImage: (pics, index) =>
-                      showImageActions(context, pics: pics, index: index),
-                  onLongPress: () => showCommentActions(
-                    context,
-                    _root,
+                    comment: _root,
+                    authorId: widget.authorId,
+                    // 整页下面就是全部回复，原评论里再摆一遍预览会重复。
+                    showReplies: false,
+                    style: commentStyle,
+                    spacing: commentSpacing,
+                    onUser: (user) => openUser(context, user),
+                    onLink: (url) => handleLink(context, url),
+                    onOpenImage: (pics, index) =>
+                        openImages(context, pics: pics, index: index),
+                    onLongPressImage: (pics, index) =>
+                        showImageActions(context, pics: pics, index: index),
+                    onLongPress: () => showCommentActions(
+                      context,
+                      _root,
+                      onReply: () => _replyTo(_root),
+                      isOwn: ownUid.isNotEmpty && ownUid == _root.user?.id,
+                      onDelete: () => _deleteReply(_root, isRoot: true),
+                      status: widget.status,
+                      statusId: widget.statusId,
+                    ),
                     onReply: () => _replyTo(_root),
-                    isOwn: ownUid.isNotEmpty &&
-                        ownUid == _root.user?.id,
-                    onDelete: () =>
-                        _deleteReply(_root, isRoot: true),
+                    onLike: () => _likeComment(_root),
                   ),
-                  onReply: () => _replyTo(_root),
-                  onLike: () => _likeComment(_root),
-                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   child: Row(
                     children: [
                       Text(
                         '全部回复',
-                        style: AppTextStyle.headline.of(context).copyWith(
-                          fontSize: 15,
-                          color: context.colorScheme.onSurface,
-                        ),
+                        style: AppTextStyle.headline
+                            .of(context)
+                            .copyWith(
+                              fontSize: 15,
+                              color: context.colorScheme.onSurface,
+                            ),
                       ),
                       const Spacer(),
                       if (_loadingMore) ...[
@@ -433,14 +440,19 @@ class _RepliesPageState extends State<RepliesPage> {
                           horizontal: 6,
                           vertical: 4,
                         ),
-                        onPressed: () =>
-                            openStatusById(context, widget.statusId, widget.mid),
+                        onPressed: () => openStatusById(
+                          context,
+                          widget.statusId,
+                          widget.mid,
+                        ),
                         child: Text(
                           '查看原微博',
-                          style: AppTextStyle.footnote.of(context).copyWith(
-                            fontSize: 13,
-                            color: context.colorScheme.primary,
-                          ),
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(
+                                fontSize: 13,
+                                color: context.colorScheme.primary,
+                              ),
                         ),
                       ),
                     ],
@@ -463,9 +475,9 @@ class _RepliesPageState extends State<RepliesPage> {
                 child: Center(
                   child: Text(
                     _error ?? (_replies.isEmpty ? '还没有回复' : '回复已被屏蔽规则隐藏'),
-                    style: AppTextStyle.footnote.of(context).copyWith(
-                      color: context.colorScheme.onSurfaceVariant,
-                    ),
+                    style: AppTextStyle.footnote
+                        .of(context)
+                        .copyWith(color: context.colorScheme.onSurfaceVariant),
                   ),
                 ),
               ),
@@ -509,9 +521,9 @@ class _RepliesPageState extends State<RepliesPage> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     '没有更多回复了',
-                    style: AppTextStyle.caption1.of(context).copyWith(
-                      color: context.colorScheme.onSurfaceVariant,
-                    ),
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: context.colorScheme.onSurfaceVariant),
                   ),
                 ),
               ),

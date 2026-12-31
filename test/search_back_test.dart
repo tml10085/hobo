@@ -16,6 +16,7 @@ import 'package:hobo/data/settings.dart';
 import 'package:hobo/data/store.dart';
 import 'package:hobo/ui/chrome.dart';
 import 'package:hobo/ui/localizations.dart';
+import 'package:hobo/ui/pages/hot_search_page.dart';
 import 'package:hobo/ui/pages/search_page.dart';
 import 'package:hobo/ui/theme.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -130,6 +131,49 @@ void main() {
 
     expect(handled, isTrue, reason: '系统返回应该被搜索页吃掉，而不是交给系统退出 App');
     expect(find.byType(SearchPage), findsOneWidget);
-    expect(find.text('1. 测试热搜一号'), findsOneWidget);
+    // 发现页热搜直接复用榜单行：名次单独成格，标题不再拼 "1. " 前缀。
+    // 同一标题还会出现在返回后新增的搜索历史胶囊里，这里只看榜单行。
+    expect(
+      find.descendant(
+        of: find.byType(HotRankRow),
+        matching: find.text('测试热搜一号'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('顶栏搜索直达：打开即展开并聚焦搜索框，不显示热搜 / 推荐博文胶囊', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(const SearchPage(expandSearch: true)));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('discover-search-field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('discover-tab-capsule')), findsNothing);
+    final field = tester.widget<EditableText>(find.byType(EditableText));
+    expect(field.focusNode.hasFocus, isTrue);
+  });
+
+  testWidgets('提交热搜后系统返回先回到搜索浏览页，不直接退出搜索页（#54）', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(const SearchPage(initialQuery: '测试热搜一号')),
+    );
+    await tester.pumpAndSettle();
+
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(handled, isTrue);
+    expect(find.byType(SearchPage), findsOneWidget, reason: '搜索页不能被直接弹掉');
+    expect(find.byKey(const ValueKey('discover-tab-capsule')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HotRankRow),
+        matching: find.text('测试热搜一号'),
+      ),
+      findsOneWidget,
+    );
   });
 }

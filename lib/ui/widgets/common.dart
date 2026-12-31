@@ -157,6 +157,27 @@ class _InputDialogState extends State<_InputDialog> {
   }
 }
 
+/// 顶栏与折叠头共用的 Prism 液态玻璃材质计算：与底栏保持同一套风格、磨砂与折射参数。
+LiquidGlassStyle hoboBarGlassStyle(
+  ColorScheme scheme, {
+  required DockGlassPreset dockGlassStyle,
+  required double dockFrostAmount,
+  required double dockRefractionAmount,
+  required bool topBarGlassEdge,
+}) {
+  final base = dockGlassStyle == DockGlassPreset.crystal
+      ? LiquidGlassStyle.crystalBar(
+          scheme,
+          frost: dockFrostAmount,
+          refraction: dockRefractionAmount,
+          haze: 0.45,
+          hazeBlur: 12,
+        )
+      : LiquidGlassStyle.pill(scheme);
+  // 贴边栏默认不要描边：暗色下全宽玻璃的折射/斜面会在沿边拉出一条亮线。
+  return topBarGlassEdge ? base : base.withoutEdge();
+}
+
 /// 顶栏的液态玻璃壳：与底栏共用同一套档位、风格、磨砂与折射。
 ///
 /// Material 3 Expressive 下绕过液态玻璃，改走轻雾色调毛玻璃（[M3GlassSurface]）；
@@ -258,19 +279,15 @@ class HoboBlurBar extends StatelessWidget {
     if (!glassHost || !blurEffects || liquidGlass == LiquidGlassLevel.off) {
       return _HoboFrostedFallbackBar(child: child);
     }
-    final base = dockGlassStyle == DockGlassPreset.crystal
-        ? LiquidGlassStyle.crystalBar(
-            scheme,
-            frost: dockFrostAmount,
-            refraction: dockRefractionAmount,
-            haze: 0.45,
-            hazeBlur: 12,
-          )
-        : LiquidGlassStyle.pill(scheme);
-    // 顶栏贴着屏幕上沿，默认不要描边：暗色下全宽玻璃的折射/斜面会在下沿
-    // 拉出一条亮线。想看亮边可以在设置里打开。
-    final style = topBarGlassEdge ? base : base.withoutEdge();
-    // 顶栏贴住屏幕上沿，四条边都是直角：它是一条栏，不是卡片。
+    final style = hoboBarGlassStyle(
+      scheme,
+      dockGlassStyle: dockGlassStyle,
+      dockFrostAmount: dockFrostAmount,
+      dockRefractionAmount: dockRefractionAmount,
+      topBarGlassEdge: topBarGlassEdge,
+    );
+    // 顶栏/底栏贴住屏幕边缘，四条边都是直角：它是一条栏，不是卡片。
+    // 底栏阴影朝上投到正文上，顶栏朝下。
     return RepaintBoundary(
       child: LiquidGlass(
         style: style,
@@ -281,7 +298,7 @@ class HoboBlurBar extends StatelessWidget {
               alpha: scheme.brightness == Brightness.dark ? 0.22 : 0.08,
             ),
             blurRadius: 18,
-            offset: const Offset(0, 4),
+            offset: Offset(0, isBottomBar ? -4 : 4),
           ),
         ],
         child: child,
@@ -386,6 +403,7 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.title,
     this.leading,
     this.actions = const [],
+    this.bottom,
     this.titleTextStyle,
     this.toolbarHeight,
     this.titleSpacing,
@@ -396,6 +414,9 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? title;
   final Widget? leading;
   final List<Widget> actions;
+
+  /// 挂在标题栏下方的选项卡 / 筛选栏 / 搜索框，与标题栏共用一整块 [HoboBlurBar]。
+  final PreferredSizeWidget? bottom;
   final TextStyle? titleTextStyle;
   final double? toolbarHeight;
 
@@ -412,7 +433,9 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool hidden;
 
   @override
-  Size get preferredSize => Size.fromHeight(toolbarHeight ?? pageToolbarHeight);
+  Size get preferredSize => Size.fromHeight(
+    (toolbarHeight ?? pageToolbarHeight) + (bottom?.preferredSize.height ?? 0),
+  );
 
   double _resolvedHeight(BuildContext context) =>
       toolbarHeight ?? (context.isM3 ? m3ToolbarHeight : pageToolbarHeight);
@@ -423,24 +446,328 @@ class HoboAppBar extends StatelessWidget implements PreferredSizeWidget {
     final hiddenByScroll =
         hidden &&
         context.select<Settings, bool>((settings) => settings.topBarHidesOnScroll);
+    final bar = AppBar(
+      leading: leading,
+      // 有返回键时，44dp 的 leading 槽位紧挨标题；默认 76dp 槽位会把
+      // 返回按钮和标题/搜索框拉开一大截。
+      leadingWidth: leading == null ? null : 44,
+      title: title,
+      actions: actions,
+      centerTitle: centerTitle,
+      titleTextStyle: titleTextStyle,
+      toolbarHeight: _resolvedHeight(context),
+      titleSpacing: titleSpacing ?? (leading == null ? null : 4),
+      // 不裁掉自己，向上滑出的部分才不会被 ClipRect 截断。
+      clipBehavior: Clip.none,
+    );
+    final bottom = this.bottom;
     return HoboSlideHidden(
       hidden: hiddenByScroll,
       duration: disabled ? Duration.zero : const Duration(milliseconds: 220),
-      // 毛玻璃：列表滚到顶栏下面时只透出模糊的一层，和底栏是同一套观感。
+      // 毛玻璃：列表滚到顶栏（含选项卡）下面时只透出模糊的一层，和底栏是同一套观感。
       child: HoboBlurBar(
-        child: AppBar(
-          leading: leading,
-          title: title,
-          actions: actions,
-          centerTitle: centerTitle,
-          titleTextStyle: titleTextStyle,
-          toolbarHeight: _resolvedHeight(context),
-          titleSpacing: titleSpacing,
-          // 不裁掉自己，向上滑出的部分才不会被 ClipRect 截断。
-          clipBehavior: Clip.none,
+        child: bottom == null
+            ? bar
+            : Column(mainAxisSize: MainAxisSize.min, children: [bar, bottom]),
+      ),
+    );
+  }
+}
+
+/// 液态玻璃主题下的悬浮操作按钮。
+///
+/// Prism 下跟随液态玻璃档位与底栏玻璃风格：
+/// - 关闭液态玻璃（或模糊总开关关闭）或切到 M3 / MD Glass 时退回实色 [FloatingActionButton]；
+/// - 「清透液态玻璃」跟随磨砂与折射滑块启用通透液态玻璃；
+/// - 「Prism 磨砂 + 超高档」启用低模糊通透液态玻璃；
+/// - 「Prism 磨砂 + 标准档」使用与底栏磨砂一致的更高不透明度、强模糊玻璃态。
+class HoboGlassFab extends StatelessWidget {
+  const HoboGlassFab({
+    super.key,
+    required this.onPressed,
+    required this.icon,
+    this.label,
+    this.extended = true,
+    this.onLongPress,
+    this.tooltip,
+  });
+
+  static const double height = 56;
+  static const double radius = 28;
+
+  /// Prism 磨砂 + 标准档的 FAB 玻璃不透明度（与 [LiquidGlassStyle.tinted] 对齐）。
+  static const double standardFrostAlpha = 0.82;
+
+  /// Prism 磨砂 + 标准档的 FAB 模糊强度（与 [LiquidGlassStyle.pill] 的 hazeBlur 对齐）。
+  static const double standardFrostBlur = 15.6;
+
+  /// 超高档 / 清透液态玻璃下的通透底色不透明度。
+  static const double clearTintAlpha = 0.46;
+
+  final VoidCallback? onPressed;
+  final Widget icon;
+
+  /// 有文案时是 extended FAB；滚动时可借 [extended] 收起成圆钮。
+  final Widget? label;
+  final bool extended;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = _readFabGlassSettings(context);
+    final glassOn =
+        !context.isM3 &&
+        LiquidGlassScope.of(context) &&
+        prefs.blurEffects &&
+        prefs.liquidGlass != LiquidGlassLevel.off;
+    if (!glassOn) {
+      final label = this.label;
+      if (label != null) {
+        return FloatingActionButton.extended(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          tooltip: tooltip,
+          extended: extended,
+          icon: icon,
+          label: label,
+        );
+      }
+      return FloatingActionButton(
+        onPressed: onPressed,
+        onLongPress: onLongPress,
+        tooltip: tooltip,
+        icon: icon,
+      );
+    }
+    return _HoboGlassFabSurface(
+      onPressed: onPressed,
+      icon: icon,
+      label: label,
+      extended: extended,
+      onLongPress: onLongPress,
+      tooltip: tooltip,
+      dockGlassStyle: prefs.dockGlassStyle,
+      dockFrostAmount: prefs.dockFrostAmount,
+      dockRefractionAmount: prefs.dockRefractionAmount,
+    );
+  }
+}
+
+typedef _FabGlassSettings = ({
+  LiquidGlassLevel? liquidGlass,
+  bool blurEffects,
+  DockGlassPreset dockGlassStyle,
+  double dockFrostAmount,
+  double dockRefractionAmount,
+});
+
+_FabGlassSettings _readFabGlassSettings(BuildContext context) {
+  try {
+    return context.select<Settings, _FabGlassSettings>(
+      (s) => (
+        liquidGlass: s.liquidGlass,
+        blurEffects: s.blurEffects,
+        dockGlassStyle: s.dockGlassStyle,
+        dockFrostAmount: s.dockFrostAmount,
+        dockRefractionAmount: s.dockRefractionAmount,
+      ),
+    );
+  } on ProviderNotFoundException {
+    // 独立组件单测可能未挂载 Settings：仅依据 LiquidGlassScope 决定档位，风格按 Prism 磨砂默认。
+    return (
+      liquidGlass: null,
+      blurEffects: true,
+      dockGlassStyle: DockGlassPreset.prism,
+      dockFrostAmount: defaultDockFrostAmount,
+      dockRefractionAmount: defaultDockRefractionAmount,
+    );
+  }
+}
+
+class _HoboGlassFabSurface extends StatefulWidget {
+  const _HoboGlassFabSurface({
+    required this.onPressed,
+    required this.icon,
+    this.label,
+    this.extended = true,
+    this.onLongPress,
+    this.tooltip,
+    this.dockGlassStyle = DockGlassPreset.prism,
+    this.dockFrostAmount = defaultDockFrostAmount,
+    this.dockRefractionAmount = defaultDockRefractionAmount,
+  });
+
+  final VoidCallback? onPressed;
+  final Widget icon;
+  final Widget? label;
+  final bool extended;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+  final DockGlassPreset dockGlassStyle;
+  final double dockFrostAmount;
+  final double dockRefractionAmount;
+
+  @override
+  State<_HoboGlassFabSurface> createState() => _HoboGlassFabSurfaceState();
+}
+
+class _HoboGlassFabSurfaceState extends State<_HoboGlassFabSurface> {
+  final WidgetStatesController _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  LiquidGlassStyle _styleOf(
+    ColorScheme scheme,
+    LiquidGlassQuality quality,
+  ) {
+    final dark = scheme.brightness == Brightness.dark;
+    if (widget.dockGlassStyle == DockGlassPreset.crystal) {
+      final f = widget.dockFrostAmount.isFinite
+          ? widget.dockFrostAmount.clamp(0.0, 1.0)
+          : 0.0;
+      final r = widget.dockRefractionAmount.isFinite
+          ? widget.dockRefractionAmount.clamp(0.0, 1.0)
+          : 0.0;
+      return LiquidGlassStyle(
+        tint: scheme.primary.withValues(alpha: HoboGlassFab.clearTintAlpha),
+        blur: 24 * f,
+        refraction: 40 * r,
+        bevel: 24 * r,
+        saturation: 1.12,
+        rim: 0,
+        rimWidth: 1.15,
+        deepRefraction: true,
+        diagonalRim: dark ? 0.36 : 0.56,
+      );
+    }
+    final isUltra = quality == LiquidGlassQuality.ultra;
+    return LiquidGlassStyle(
+      // Prism 标准档 + Prism 磨砂用更实磨砂玻璃，超高档用低模糊通透液态玻璃。
+      tint: scheme.primary.withValues(
+        alpha: isUltra
+            ? HoboGlassFab.clearTintAlpha
+            : HoboGlassFab.standardFrostAlpha,
+      ),
+      blur: isUltra ? 2.5 : HoboGlassFab.standardFrostBlur,
+      saturation: 1.2,
+      rim: dark ? 0.14 : 0.2,
+      rimWidth: 1.2,
+      rimTail: 0.17,
+      rimFocus: 1,
+      rimAdded: 0.38,
+      hairline: dark ? 0 : 0.34,
+      hairlineSide: dark ? 0.73 : 0.5,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(HoboGlassFab.radius);
+    final hasLabel = widget.label != null;
+    final isExtended = hasLabel && widget.extended;
+    final style = _styleOf(scheme, LiquidGlassScope.qualityOf(context));
+    final duration = context.motionDuration(M3Motion.defaultSpatialDuration);
+    final curve = M3Motion.springCurve(
+      M3Motion.defaultSpatial,
+      M3Motion.defaultSpatialDuration,
+    );
+    final Widget content = hasLabel
+        ? AnimatedSize(
+            duration: duration,
+            curve: curve,
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconTheme.merge(
+                    data: IconThemeData(size: 24, color: scheme.onPrimary),
+                    child: widget.icon,
+                  ),
+                  if (isExtended) ...[
+                    const SizedBox(width: 8),
+                    DefaultTextStyle(
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.onPrimary),
+                      child: widget.label!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        : Center(
+            child: IconTheme.merge(
+              data: IconThemeData(size: 24, color: scheme.onPrimary),
+              child: widget.icon,
+            ),
+          );
+    Widget button = ValueListenableBuilder<Set<WidgetState>>(
+      valueListenable: _states,
+      builder: (context, states, child) => LiquidGlass(
+        style: style,
+        borderRadius: radius,
+        pressed: states.contains(WidgetState.pressed),
+        shadows: [
+          BoxShadow(
+            color: scheme.shadow.withValues(alpha: dark ? 0.35 : 0.2),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        child: child,
+      ),
+      child: PressSurface(
+        fill: const Color(0x00000000),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        look: PressLook.none,
+        foreground: scheme.onPrimary,
+        minimum: hasLabel
+            ? const BoxConstraints(
+                minWidth: HoboGlassFab.height,
+                minHeight: HoboGlassFab.height,
+              )
+            : const BoxConstraints.tightFor(
+                width: HoboGlassFab.height,
+                height: HoboGlassFab.height,
+              ),
+        onPressed: widget.onPressed,
+        statesController: _states,
+        clipsChild: true,
+        child: SizedBox(
+          height: HoboGlassFab.height,
+          width: hasLabel ? null : HoboGlassFab.height,
+          child: content,
         ),
       ),
     );
+    if (widget.onLongPress != null) {
+      button = GestureDetector(
+        onLongPress: widget.onLongPress,
+        child: button,
+      );
+    }
+    final tooltip = widget.tooltip;
+    if (tooltip != null && tooltip.isNotEmpty) {
+      button = Semantics(
+        container: true,
+        button: true,
+        excludeSemantics: true,
+        label: tooltip,
+        onTap: widget.onPressed,
+        child: button,
+      );
+    }
+    return button;
   }
 }
 
@@ -454,6 +781,7 @@ class HoboPage extends StatelessWidget {
     this.leading,
     this.titleWidget,
     this.titleTextStyle,
+    this.bottom,
     this.foot,
     this.footActions,
     this.floatingActionButton,
@@ -468,6 +796,9 @@ class HoboPage extends StatelessWidget {
   final Widget? leading;
   final Widget? titleWidget;
   final TextStyle? titleTextStyle;
+
+  /// 挂在标题栏下方并与之共用一块 [HoboBlurBar] 的选项卡 / 搜索栏 / 筛选条。
+  final PreferredSizeWidget? bottom;
   final Widget? foot;
   final Widget? footActions;
   final Widget? floatingActionButton;
@@ -491,6 +822,7 @@ class HoboPage extends StatelessWidget {
                 .of(context, emphasized: true)
                 .copyWith(color: context.colorScheme.onSurface),
         actions: actions,
+        bottom: bottom,
         hidden: hidden,
       ),
       body: body,
@@ -643,6 +975,17 @@ double shellBottomInset(BuildContext context) {
 /// 滚动内容底部留白：避开悬浮底栏与系统手势条。
 double pageBottomInset(BuildContext context) => shellBottomInset(context) + 24;
 
+/// 微博正文左右边距：跟随设置；独立预览 / 单测未挂 [Settings] 时回退默认 16dp。
+double statusSideOf(BuildContext context) {
+  try {
+    return context.select<Settings, double>(
+      (settings) => settings.statusSidePadding,
+    );
+  } on ProviderNotFoundException {
+    return Settings.defaultStatusSidePadding;
+  }
+}
+
 /// 卡片的圆角，和 prism 的列表卡一致。
 const hoboCardRadius = AppCorner.lg;
 
@@ -665,6 +1008,7 @@ class HoboCard extends StatelessWidget {
     this.border,
     this.pressScale = hoboCardPressScale,
     this.selected = false,
+    this.quietPress = false,
   });
 
   final Widget child;
@@ -680,6 +1024,10 @@ class HoboCard extends StatelessWidget {
 
   /// 平板双栏里「就是右边这条」的那一张：描一圈主色细边，不抢正文的对比度。
   final bool selected;
+
+  /// 关闭卡片自己的按压缩放 / 按压色块，只保留点击与长按手势。
+  /// 扁平列表由外层负责通栏长按高亮，这时卡片不能再画一层圆角按压块。
+  final bool quietPress;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +1059,7 @@ class HoboCard extends StatelessWidget {
     final card = PressSurface(
       fill: resolvedFill,
       shape: shape,
+      look: quietPress ? PressLook.none : PressLook.ink,
       padding: padding,
       onPressed: onPressed,
       child: child,
@@ -1211,6 +1560,63 @@ class _ChoiceCard<T> extends StatelessWidget {
 }
 
 /// 动作菜单：一组「文字 → 动作」，点完自动收起。
+///
+/// 每个动作左侧统一带单线图标；文案语义由 [actionGlyphForLabel] 决定。
+/// 具体规则（复制链接 / 私信 / 转发链 / 归档 / 图片分享）必须排在
+/// 「复制 / 发送 / 分享」这类通用词之前，避免被抢走。
+Glyph actionGlyphForLabel(String label) {
+  final text = label.trim().toLowerCase();
+  bool has(String word) => text.contains(word);
+
+  // 归档要排在复制 / 导出之前；复制链接要排在复制之前。
+  if (has('归档') || has('archive')) return HoboGlyphs.archive;
+  if (has('复制链接') || has('copy link')) return HoboGlyphs.copyLink;
+  if (has('私信') ||
+      has('发给') ||
+      has('send dm') ||
+      has('send message')) {
+    return HoboGlyphs.sendDm;
+  }
+  if (has('转发链') || has('repost chain')) return HoboGlyphs.repostChain;
+  if (has('图片分享') || has('分享图片')) return HoboGlyphs.image;
+  if (has('长图') || has('long image')) return HoboGlyphs.longImage;
+  if (has('取消收藏')) return HoboGlyphs.bookmarkOutline;
+  if (has('收藏') || has('favorite') || has('bookmark')) {
+    return HoboGlyphs.bookmark;
+  }
+  if (has('复制') || has('copy')) return Glyphs.copy;
+  if (has('分享') || has('share')) return HoboGlyphs.share;
+  // 「删除评论」要先于「评论」命中，否则会被当成评论动作。
+  if (has('删除') || has('delete') || has('remove')) return HoboGlyphs.delete;
+  if (has('回复') || has('评论') || has('reply') || has('comment')) {
+    return HoboGlyphs.comment;
+  }
+  if (has('屏蔽') || has('拉黑') || has('block')) return HoboGlyphs.block;
+  if (has('举报') || has('report')) return HoboGlyphs.shield;
+  if (has('翻译') || has('translate')) return HoboGlyphs.textSize;
+  if (has('下载') ||
+      has('保存') ||
+      has('download') ||
+      has('save')) {
+    return HoboGlyphs.download;
+  }
+  if (has('编辑') || has('修改') || has('edit')) return HoboGlyphs.edit;
+  if (has('链接') || has('link')) return HoboGlyphs.link;
+  if (has('浏览器') ||
+      has('外部打开') ||
+      has('open in browser') ||
+      has('open external')) {
+    return HoboGlyphs.openExternal;
+  }
+  if (has('刷新') || has('重试') || has('refresh') || has('retry')) {
+    return HoboGlyphs.refresh;
+  }
+  if (has('图片') || has('image') || has('photo')) return HoboGlyphs.image;
+  if (has('视频') || has('video')) return HoboGlyphs.play;
+  if (has('关注') || has('follow')) return HoboGlyphs.person;
+  return HoboGlyphs.more;
+}
+
 Future<void> showHoboActionSheet(
   BuildContext context, {
   required String title,
@@ -1221,7 +1627,15 @@ Future<void> showHoboActionSheet(
     title: title,
     choices: [
       for (final (i, action) in actions.indexed)
-        HoboChoice(value: i, label: action.$1),
+        HoboChoice(
+          value: i,
+          label: action.$1,
+          leading: GlyphIcon(
+            actionGlyphForLabel(action.$1),
+            size: 18,
+            color: context.colorScheme.onSurfaceVariant,
+          ),
+        ),
     ],
   );
   if (index == null || index < 0 || index >= actions.length) return;

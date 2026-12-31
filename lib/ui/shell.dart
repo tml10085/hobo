@@ -26,8 +26,8 @@ import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/mini_video_player.dart';
-import 'widgets/pager.dart';
 import 'widgets/remote_image.dart';
+import 'widgets/tab_transition.dart';
 import 'widgets/update_dialog.dart';
 
 /// 计算主壳根路由是否放行系统返回（返回 `true` 时 Android 才播放原生「返回桌面」预测动画）。
@@ -56,6 +56,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
   /// 平板双栏右侧那半边的状态：跨栏切换不丢，返回键也先落到它身上。
   final DetailPaneController _detailPane = DetailPaneController();
   bool _autoUpdateTriggered = false;
+  bool _promptsScheduled = false;
 
   /// 开启「退出前二次确认」时，首次返回置位 2.5 秒：期间放行系统返回，
   /// 第二次返回可直接触发系统原生「返回桌面」预测动画。
@@ -79,7 +80,6 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     SystemNotifications.onTap = _onNotificationTap;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(NetworkType.refresh());
-      unawaited(_checkAutoUpdate());
       unawaited(_consumeInitialLaunchAction());
       if (!mounted) return;
       // 通知中心起来以后自己排定时拉取，新通知回到这里弹横幅。
@@ -164,6 +164,16 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
         if (mounted) openNoticeCenter(context);
       },
     );
+  }
+
+  /// 启动后的提示（目前只有检查更新）。新装用户会等欢迎页结束后再走到这里。
+  /// fork 去掉了上游的软件交流群首次启动提示。
+  void _scheduleStartupPrompts() {
+    if (_promptsScheduled) return;
+    _promptsScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_checkAutoUpdate());
+    });
   }
 
   /// 冷启动后在首页静默检测一次更新；有新版本且未勾选「不再提醒」时弹出更新窗口。
@@ -364,6 +374,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
       :uiStyle,
       :v2WelcomeShown,
       :profileTabAvatar,
+      :showComposeFab,
       :blurEffects,
       :dockGlassStyle,
       :glassStyle,
@@ -379,6 +390,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             UiStyle uiStyle,
             bool v2WelcomeShown,
             bool profileTabAvatar,
+            bool showComposeFab,
             bool blurEffects,
             DockGlassPreset dockGlassStyle,
             NavigationDockGlassStyle glassStyle,
@@ -393,6 +405,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             uiStyle: s.uiStyle,
             v2WelcomeShown: s.v2WelcomeShown,
             profileTabAvatar: s.profileTabAvatar,
+            showComposeFab: s.showComposeFab,
             blurEffects: s.blurEffects,
             dockGlassStyle: s.dockGlassStyle,
             glassStyle: s.navigationDockGlassStyle,
@@ -406,6 +419,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
     if (!v2WelcomeShown) {
       return const OnboardingPage();
     }
+    _scheduleStartupPrompts();
     final isM3 = uiStyle == UiStyle.material3;
     final disabled = context.disableAnimations;
     final dockAvatar = profileTabAvatar && hasSession ? ownAvatar : '';
@@ -417,15 +431,54 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           ? ProfilePage(key: ValueKey('me-$uid'), showBack: false)
           : const _GuestMePage(),
     ];
-    final tabs = _TabCrossFadeHost(
-      isM3: isM3,
+    final tabs = TabCrossFadeHost(
       index: _index,
       swipe: swipeBetweenTabs,
       onSwiped: _onDockSelected,
       children: pages,
     );
-    final feedFab = _index == 0
-        ? FloatingActionButton(
+    // 10 寸以上的平板（短边 ≥ 600dp 且够宽）把详情放右栏：左列表点一条，
+    // 右栏就地展开，来回比较不用退页面。手机形态这个分支不存在。
+    final twoPane = context.canShowTwoPane;
+    final noticeUnread = context.select<NoticeCenter, int>(
+      (c) => c.unreadCount,
+    );
+    final railLeadingActions = <SidebarAction>[
+      SidebarAction(
+        tooltip: hasSession ? '我的主页' : '登录微博',
+        label: hasSession ? '我的主页' : '登录微博',
+        glyph: HoboGlyphs.person,
+        icon: hasSession && ownAvatar.isNotEmpty
+            ? Avatar(url: ownAvatar, size: 30)
+            : null,
+        onTap: () {
+          if (hasSession) {
+            _onDockSelected(3);
+          } else {
+            openLogin(context);
+          }
+        },
+        onLongPress: hasSession
+            ? () {
+                if (!context.read<Settings>().quickSwitchAccount) return;
+                if (mounted) unawaited(_quickSwitchAccount());
+              }
+            : null,
+      ),
+      SidebarAction(
+        tooltip: '通知中心',
+        glyph: ActionGlyphs.bell,
+        badge: UnreadBadges.badgeText(noticeUnread),
+        onTap: () => openNoticeCenter(context),
+      ),
+      SidebarAction(
+        tooltip: '搜索',
+        glyph: Glyphs.search,
+        onTap: () => openSearch(context),
+      ),
+    ];
+    final rawFeedFab = _index == 0 && showComposeFab
+        ? HoboGlassFab(
             tooltip: '发微博（长按打开草稿箱）',
             onPressed: () async {
               final chrome = context.read<ChromeController>();
@@ -440,9 +493,9 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
             icon: const GlyphIcon(HoboGlyphs.edit, size: 24),
           )
         : null;
-    // 10 寸以上的平板（短边 ≥ 600dp 且够宽）把详情放右栏：左列表点一条，
-    // 右栏就地展开，来回比较不用退页面。手机形态这个分支不存在。
-    final twoPane = context.canShowTwoPane;
+    final feedFab = rawFeedFab != null && twoPane
+        ? _DetailAwareFab(pane: _detailPane, child: rawFeedFab)
+        : rawFeedFab;
     return ListenableBuilder(
       listenable: _detailPane,
       // 与 TiebaFrosted 一致：平时不抢占根返回，让 Android 播放原生返回桌面预测动画；
@@ -512,6 +565,7 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
           onReselected: _onNavReselected,
           onDoubleTap: _onNavDoubleTap,
           onLongPress: _onNavLongPress,
+          railLeadingActions: railLeadingActions,
           // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
           capped: !twoPane,
           floatingActionButton: feedFab,
@@ -557,87 +611,6 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
   }
 }
 
-/// 四栏页面的容器：所有页常驻保活；可左右横滑切页（页内分栏滑到头时接力），
-/// 点底栏则直接跳页，M3 下再叠 180ms 轻量 Fade-Through。
-class _TabCrossFadeHost extends StatefulWidget {
-  const _TabCrossFadeHost({
-    required this.isM3,
-    required this.index,
-    required this.children,
-    required this.swipe,
-    required this.onSwiped,
-  });
-
-  final bool isM3;
-  final int index;
-  final List<Widget> children;
-
-  /// 是否允许左右横滑切换底栏页。
-  final bool swipe;
-
-  /// 横滑落到了新的一页。
-  final ValueChanged<int> onSwiped;
-
-  @override
-  State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
-}
-
-class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
-    with TickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: M3Motion.fadeThroughDuration,
-    value: 1,
-  );
-
-  late final HoboPagerController _pager = HoboPagerController(
-    vsync: this,
-    initialPage: widget.index,
-    count: widget.children.length,
-  );
-
-  @override
-  void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // 横滑落格时弹簧目标已经是新页，内容是滑进来的，不必再淡入一次。
-    final fromSwipe = (_pager.targetPage - widget.index).abs() < 0.01;
-    if (widget.isM3 &&
-        oldWidget.index != widget.index &&
-        !fromSwipe &&
-        !context.disableAnimations) {
-      _fade.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _fade.dispose();
-    _pager.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stack = HoboPager(
-      controller: _pager,
-      index: widget.index,
-      enabled: widget.swipe,
-      acceptsChildOverscroll: true,
-      jumpOnIndexChange: true,
-      onIndexChanged: widget.onSwiped,
-      children: widget.children,
-    );
-    if (!widget.isM3 || context.disableAnimations) return stack;
-    return FadeTransition(
-      opacity: CurvedAnimation(
-        parent: _fade,
-        curve: Easing.emphasizedDecelerate,
-      ),
-      child: stack,
-    );
-  }
-}
-
 /// 壳层内容的组合：手机只有主格；平板把主格与右栏拼成两栏。
 ///
 /// 单独抽出来是为了平板回归测试能直接复用同一份装配 —— 测试里再抄一遍双栏
@@ -658,6 +631,42 @@ Widget buildShellContent({
       ),
     ),
   );
+}
+
+/// 平板双栏右栏打开详情页时隐藏右下角主壳 FAB，避免遮挡详情页底部互动按钮。
+class _DetailAwareFab extends StatelessWidget {
+  const _DetailAwareFab({required this.pane, required this.child});
+
+  final DetailPaneController pane;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return ListenableBuilder(
+      listenable: pane,
+      child: child,
+      builder: (context, fab) {
+        final hidden = pane.hasContent;
+        return IgnorePointer(
+          ignoring: hidden,
+          child: AnimatedOpacity(
+            opacity: hidden ? 0 : 1,
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: AnimatedScale(
+              scale: hidden ? 0.85 : 1,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              child: fab,
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// 双栏右栏还空着时的占位：告诉人点左边就行，不用找「返回」。

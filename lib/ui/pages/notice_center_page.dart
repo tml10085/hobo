@@ -66,30 +66,28 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
         if (center.unreadCount > 0)
           HoboBarAction(label: '全部已读', onPressed: center.markAllSeen),
       ],
-      body: Column(
-        children: [
-          SizedBox(height: pageTopInset(context)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: HoboCapsule<_Filter>(
-                    value: _filter,
-                    onChanged: (value) => setState(() => _filter = value),
-                    segments: const [
-                      (_Filter.all, '全部'),
-                      (_Filter.comment, '评论'),
-                      (_Filter.like, '赞'),
-                    ],
-                  ),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: HoboCapsule<_Filter>(
+                  value: _filter,
+                  onChanged: (value) => setState(() => _filter = value),
+                  segments: const [
+                    (_Filter.all, '全部'),
+                    (_Filter.comment, '评论'),
+                    (_Filter.like, '赞'),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          Expanded(child: _body(context, center, items)),
-        ],
+        ),
       ),
+      body: _body(context, center, items),
     );
   }
 
@@ -98,22 +96,23 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
     NoticeCenter center,
     List<NoticeItem> items,
   ) {
+    final topInset = pageTopInset(context);
     if (items.isEmpty) {
       if (center.loading) return const HoboLoading(label: '正在读通知…');
       final error = center.error;
       final loggedIn = context.read<Repo>().hasSession();
       return HoboRefresh(
         onRefresh: () => center.refresh(announce: false),
-        topInset: 8,
+        topInset: topInset,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(
               parent: ClampingScrollPhysics(),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: (constraints.maxHeight - 32).clamp(
+                minHeight: (constraints.maxHeight - topInset - 24).clamp(
                   0.0,
                   double.infinity,
                 ),
@@ -138,11 +137,11 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
     }
     return HoboRefresh(
       onRefresh: () => center.refresh(announce: false),
-      topInset: 8,
+      topInset: topInset,
       child: ListView.separated(
         padding: EdgeInsets.fromLTRB(
           16,
-          4,
+          topInset,
           16,
           24 + MediaQuery.paddingOf(context).bottom,
         ),

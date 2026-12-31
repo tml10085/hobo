@@ -542,6 +542,28 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
         ],
         titleSpacing: 0,
         toolbarHeight: 56,
+        bottom: _query.isNotEmpty
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: HoboCapsule<_HubTab>(
+                        segments: const [
+                          (_HubTab.mine, '我的超话'),
+                          (_HubTab.plaza, '超话广场'),
+                        ],
+                        value: _tab,
+                        onChanged: _selectTab,
+                        pageController: _pager,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
       ),
       body: _query.isNotEmpty ? _buildSearchResults() : _buildHub(),
     );
@@ -618,48 +640,26 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
   }
 
   Widget _buildHub() {
-    return Column(
+    return HoboPager(
+      controller: _pager,
+      index: _tab.index,
+      onIndexChanged: (index) => _selectTab(_HubTab.values[index]),
+      onNeedsPage: _mountTab,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, pageTopInset(context), 16, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: HoboCapsule<_HubTab>(
-                segments: const [
-                  (_HubTab.mine, '我的超话'),
-                  (_HubTab.plaza, '超话广场'),
-                ],
-                value: _tab,
-                onChanged: _selectTab,
-                pageController: _pager,
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: HoboPager(
-            controller: _pager,
-            index: _tab.index,
-            onIndexChanged: (index) => _selectTab(_HubTab.values[index]),
-            onNeedsPage: _mountTab,
-            children: [
-              _mounted.contains(_HubTab.mine)
-                  ? _buildMineTab()
-                  : const SizedBox.shrink(),
-              _mounted.contains(_HubTab.plaza)
-                  ? _buildPlazaTab()
-                  : const SizedBox.shrink(),
-            ],
-          ),
-        ),
+        _mounted.contains(_HubTab.mine)
+            ? _buildMineTab()
+            : const SizedBox.shrink(),
+        _mounted.contains(_HubTab.plaza)
+            ? _buildPlazaTab()
+            : const SizedBox.shrink(),
       ],
     );
   }
 
   Widget _buildMineTab() {
+    final topInset = pageTopInset(context);
     return HoboRefresh(
-      topInset: 4,
+      topInset: topInset,
       onRefresh: () async {
         _reloadRecent();
         await _loadMine(refresh: true);
@@ -678,7 +678,12 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
           return false;
         },
         child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 4, 16, pageBottomInset(context)),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            topInset,
+            16,
+            pageBottomInset(context),
+          ),
           children: [
             if (_recent.isNotEmpty) ...[
               Row(
@@ -867,8 +872,9 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
         ),
       );
     }
+    final topInset = pageTopInset(context);
     return HoboRefresh(
-      topInset: 4,
+      topInset: topInset,
       onRefresh: () => _loadPlaza(refresh: true),
       child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
@@ -884,7 +890,12 @@ class _SuperTopicHubPageState extends State<SuperTopicHubPage>
           return false;
         },
         child: ListView.separated(
-          padding: EdgeInsets.fromLTRB(16, 4, 16, pageBottomInset(context)),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            topInset,
+            16,
+            pageBottomInset(context),
+          ),
           itemCount: _plaza.length + 1,
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {

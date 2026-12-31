@@ -352,6 +352,7 @@ class _UiStyleSettingsPageState extends State<UiStyleSettingsPage> {
             title: '界面形状与动效',
             children: [
               _CornerScaleRow(settings: settings),
+              _StatusSidePaddingRow(settings: settings),
               HoboRow(
                 title: '减少界面动效',
                 subtitle:
@@ -854,6 +855,79 @@ class _CornerScaleRow extends StatelessWidget {
           Text(
             '卡片、弹窗、面板、按钮、输入框、标签与固定底栏上沿一起缩放；'
             '头像、开关、进度这类圆形部件保持原样。',
+            style: caption,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 微博正文左右边距：0–32dp，步进 1dp，作用于所有微博列表与详情页。
+class _StatusSidePaddingRow extends StatelessWidget {
+  const _StatusSidePaddingRow({required this.settings});
+
+  final Settings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final dp = settings.statusSidePadding.round();
+    final caption = AppTextStyle.caption1
+        .of(context)
+        .copyWith(color: context.colorScheme.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GlyphIcon(
+                SettingsGlyphs.typography,
+                size: 20,
+                color: context.colorScheme.primary,
+              ),
+              const SizedBox(width: 14),
+              Text(
+                '微博正文左右边距',
+                style: AppTextStyle.body
+                    .of(context)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              Text(
+                '$dp dp',
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(
+                      color: context.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Slider(
+            value: settings.statusSidePadding,
+            min: Settings.minStatusSidePadding,
+            max: Settings.maxStatusSidePadding,
+            divisions: 32,
+            label: '$dp dp',
+            onChanged: settings.applyStatusSidePadding,
+          ),
+          Row(
+            children: [
+              Text('贴边', style: caption),
+              const Spacer(),
+              Text('默认', style: caption),
+              const Spacer(),
+              Text('更宽', style: caption),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '作用于首页、详情、搜索、个人页、消息 @、附近、超话与收藏等所有微博列表；'
+            '默认 16dp，范围 0–32dp。',
             style: caption,
           ),
         ],

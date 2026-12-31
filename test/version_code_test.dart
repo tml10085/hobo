@@ -1,12 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hobo/data/update.dart';
 
 /// 已经发出去过的最高构建号。
 ///
 /// Android 安装器只认 versionCode：新包的 code 比已安装的小，就当成降级安装
 /// 直接拒掉。发版后记得把本版的构建号写进来。
-const int highestShippedBuildNumber = 46;
+const int highestShippedBuildNumber = 55;
 
 RegExp _versionLine = RegExp(
   r'^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)\s*$',
@@ -47,6 +48,16 @@ void main() {
       greaterThan(highestShippedBuildNumber),
       reason: '构建号不能低于已经发出去的 $highestShippedBuildNumber，'
           '否则那批用户会收到「应用未安装：无法降级」',
+    );
+    expect(
+      Updater.displayVersion,
+      '${version.major}.${version.minor}.${version.patch}',
+      reason: 'Updater 的回退版本号必须和 pubspec.yaml 保持一致',
+    );
+    expect(
+      Updater.buildNumber,
+      '${version.build}',
+      reason: 'Updater 的回退构建号必须和 pubspec.yaml 保持一致',
     );
   });
 }

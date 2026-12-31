@@ -18,6 +18,7 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/system_share.dart';
+import '../../data/video_device_control.dart';
 import '../predictive_back.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
@@ -946,7 +947,11 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       },
     );
     try {
-      await ctrl.initialize().timeout(const Duration(seconds: 12));
+      // 麒麟华为机（鸿蒙 4.2/4.3 等）初始化期间临时改走 GL 纹理输出面，见
+      // VideoDeviceControl.withGlVideoTexture。
+      await VideoDeviceControl.withGlVideoTexture(
+        () => ctrl.initialize().timeout(const Duration(seconds: 12)),
+      );
       if (!mounted || gen != _gifGen) {
         await ctrl.dispose();
         return;
@@ -987,7 +992,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 
   Future<VideoPlayerController> _createLiveController(File file) async {
     final ctrl = VideoPlayerController.file(file);
-    await ctrl.initialize();
+    await VideoDeviceControl.withGlVideoTexture(ctrl.initialize);
     await ctrl.setLooping(false);
     await ctrl.setVolume(_liveMuted ? 0 : 1);
     return ctrl;

@@ -1029,7 +1029,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
         },
       );
       try {
-        await controller.initialize().timeout(const Duration(seconds: 15));
+        // 麒麟华为机（鸿蒙 4.2/4.3 等）初始化期间临时改走 GL 纹理输出面：他的硬件
+        // 解码器在 ImageReader 面上分配缓冲会失败，见 VideoDeviceControl.withGlVideoTexture。
+        await VideoDeviceControl.withGlVideoTexture(
+          () => controller.initialize().timeout(const Duration(seconds: 15)),
+        );
         if (!mounted || epoch != _initEpoch) {
           await controller.dispose();
           return false;

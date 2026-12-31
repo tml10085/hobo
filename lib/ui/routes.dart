@@ -98,6 +98,7 @@ void openStatusComment(
       context,
       statusId: status.id,
       mid: status.mid,
+      status: status,
       // 通知里只有回复本身，没有所属楼层的内容；先放个占位，楼中楼页
       // 自己回源把楼层评论补全。
       comment: Comment(id: rootCommentId),
@@ -193,11 +194,7 @@ void openVideo(BuildContext context, VideoInfo video) {
 
 /// 打开播放页并带上整条微博的视频序列：多视频微博从这里左右切、
 /// 播完自动接下一段，而不是只能看第一个。
-void openVideos(
-  BuildContext context,
-  List<VideoInfo> videos, {
-  int index = 0,
-}) {
+void openVideos(BuildContext context, List<VideoInfo> videos, {int index = 0}) {
   if (videos.isEmpty) return;
   final picked = videos[index.clamp(0, videos.length - 1)];
   final playable = [
@@ -214,8 +211,12 @@ void openVideos(
   );
 }
 
-void openSearch(BuildContext context, {String query = ''}) {
-  pushPage(context, SearchPage(initialQuery: query));
+void openSearch(
+  BuildContext context, {
+  String query = '',
+  bool expand = false,
+}) {
+  pushPage(context, SearchPage(initialQuery: query, expandSearch: expand));
 }
 
 /// 打开完整热搜榜。选中某一条时返回它的标题，发现页拿到后直接发起搜索。
@@ -303,11 +304,8 @@ void openUiStyleSettings(BuildContext context) {
   pushPage(context, const UiStyleSettingsPage());
 }
 
-Future<void> openV2Onboarding(BuildContext context) => pushPage<void>(
-  context,
-  const OnboardingPage(isModal: true),
-  capped: false,
-);
+Future<void> openV2Onboarding(BuildContext context) =>
+    pushPage<void>(context, const OnboardingPage(isModal: true), capped: false);
 
 void openNoticeCenter(BuildContext context) {
   pushPage(context, const NoticeCenterPage());
@@ -369,6 +367,38 @@ void openLongImage(BuildContext context, Status status) {
   pushPage(context, LongImagePage(status: status));
 }
 
+/// 评论长图：`LongImagePage` 的评论模式。
+///
+/// [status] 是评论所属的原微博；调用方已知就直用，没有时按 [statusId]
+/// （缺省再取 `comment.status?.id`）回源拉取。原微博拿不到就不进页面，
+/// 直接提示失败——评论 id 不能当作二维码/分享链接。
+Future<void> openCommentLongImage(
+  BuildContext context,
+  Comment comment, {
+  Status? status,
+  String? statusId,
+}) async {
+  var original = status ?? comment.status;
+  final id = (statusId != null && statusId.trim().isNotEmpty)
+      ? statusId.trim()
+      : (original?.id ?? comment.status?.id ?? '');
+  if (original == null) {
+    if (id.isNotEmpty) {
+      try {
+        original = await context.read<Repo>().detail(id);
+      } on Object {
+        original = null;
+      }
+    }
+    if (!context.mounted) return;
+    if (original == null) {
+      showHoboToast(context, '原微博加载失败，暂时无法生成图片', level: BannerLevel.error);
+      return;
+    }
+  }
+  pushPage(context, LongImagePage(status: original, comment: comment));
+}
+
 void openAccounts(BuildContext context) {
   pushPage(context, AccountsPage());
 }
@@ -427,10 +457,7 @@ void openRelations(
   required String name,
   required RelationKind kind,
 }) {
-  pushPage(
-    context,
-    RelationsPage(uid: uid, name: name, kind: kind),
-  );
+  pushPage(context, RelationsPage(uid: uid, name: name, kind: kind));
 }
 
 void openCommonFollows(
@@ -454,13 +481,7 @@ void openBlacklist(BuildContext context) {
 }
 
 void openArchiveStatus(BuildContext context, Status status) {
-  pushPage(
-    context,
-    ArchiveExportPage(
-      singleStatus: status,
-      title: '导出单条归档',
-    ),
-  );
+  pushPage(context, ArchiveExportPage(singleStatus: status, title: '导出单条归档'));
 }
 
 void openBatchArchive(
@@ -468,13 +489,7 @@ void openBatchArchive(
   required String title,
   required List<Status> statuses,
 }) {
-  pushPage(
-    context,
-    ArchiveExportPage(
-      title: title,
-      batchStatuses: statuses,
-    ),
-  );
+  pushPage(context, ArchiveExportPage(title: title, batchStatuses: statuses));
 }
 
 /// 按层展示多层转发链（`我的评价//@A: ... //@B: ...`），支持点击进主页与单层复制。
@@ -494,10 +509,12 @@ Future<void> showRepostChainSheet(BuildContext context, Status status) async {
             children: [
               Text(
                 '转发链（共 ${chain.length} 层）',
-                style: AppTextStyle.title3.of(ctx).copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: ctx.colorScheme.onSurface,
-                ),
+                style: AppTextStyle.title3
+                    .of(ctx)
+                    .copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: ctx.colorScheme.onSurface,
+                    ),
               ),
               const SizedBox(height: 12),
               Flexible(
@@ -509,29 +526,31 @@ Future<void> showRepostChainSheet(BuildContext context, Status status) async {
                     final entry = chain[index];
                     return HoboCard(
                       padding: const EdgeInsets.all(12),
-                      onPressed: () => copyText(
-                        context,
-                        '@${entry.author}：${entry.text}',
-                      ),
+                      onPressed: () =>
+                          copyText(context, '@${entry.author}：${entry.text}'),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             '${entry.isOriginal ? '原博' : (entry.isCurrent ? '当前' : '第 ${index + 1} 层')} · @${entry.author}',
-                            style: AppTextStyle.caption1.of(ctx).copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: entry.isOriginal
-                                  ? ctx.colorScheme.primary
-                                  : ctx.colorScheme.onSurfaceVariant,
-                            ),
+                            style: AppTextStyle.caption1
+                                .of(ctx)
+                                .copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: entry.isOriginal
+                                      ? ctx.colorScheme.primary
+                                      : ctx.colorScheme.onSurfaceVariant,
+                                ),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             entry.text,
-                            style: AppTextStyle.body.of(ctx).copyWith(
-                              fontSize: 14,
-                              color: ctx.colorScheme.onSurface,
-                            ),
+                            style: AppTextStyle.body
+                                .of(ctx)
+                                .copyWith(
+                                  fontSize: 14,
+                                  color: ctx.colorScheme.onSurface,
+                                ),
                           ),
                         ],
                       ),
@@ -558,9 +577,9 @@ Future<void> showShareStatusToDmSheet(
     return;
   }
   final friends = repo.matchFollowedUsersLocally('', limit: 0);
-  final conversations = await repo.messages(1).catchError(
-    (_) => const <MessageItem>[],
-  );
+  final conversations = await repo
+      .messages(1)
+      .catchError((_) => const <MessageItem>[]);
   if (!context.mounted) return;
   final targets = <(String uid, String name, String avatar)>[
     for (final c in conversations)
@@ -625,6 +644,7 @@ void openReplies(
   required String statusId,
   required String mid,
   required Comment comment,
+  Status? status,
   String authorId = '',
   String? focusReplyId,
   bool resolveRoot = false,
@@ -635,6 +655,7 @@ void openReplies(
       statusId: statusId,
       mid: mid,
       comment: comment,
+      status: status,
       authorId: authorId,
       focusReplyId: focusReplyId,
       resolveRoot: resolveRoot,
@@ -659,13 +680,15 @@ String statusCopyText(Status status) {
   return [body, line].where((part) => part.isNotEmpty).join('\n\n');
 }
 
-/// 评论的长按菜单：回复、复制（可框选）、删除（自己的评论）、屏蔽该用户。
+/// 评论的长按菜单：回复、图片分享、复制（可框选）、删除（自己的评论）、屏蔽该用户。
 Future<void> showCommentActions(
   BuildContext context,
   Comment comment, {
   VoidCallback? onReply,
   bool isOwn = false,
   VoidCallback? onDelete,
+  Status? status,
+  String? statusId,
 }) async {
   final user = comment.user;
   final name = user?.name ?? '';
@@ -682,6 +705,17 @@ Future<void> showCommentActions(
     title: name.isEmpty ? '评论' : '@$name',
     actions: [
       if (onReply != null) ('回复', onReply),
+      (
+        '图片分享',
+        () => unawaited(
+          openCommentLongImage(
+            context,
+            comment,
+            status: status,
+            statusId: statusId,
+          ),
+        ),
+      ),
       ('复制评论', () => showHoboCopyDialog(context, comment.plainText)),
       if (isOwn && onDelete != null) ('删除评论', onDelete),
       if (!isOwn && blockList != null && user != null && user.id.isNotEmpty)
@@ -779,7 +813,8 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
   final tags = context.read<FollowTags>();
   final store = context.read<Store>();
   final favorited = repo.isFavorited(status.id) || status.favorited;
-  final own = repo.session?.uid.isNotEmpty == true &&
+  final own =
+      repo.session?.uid.isNotEmpty == true &&
       repo.session?.uid == status.user?.id;
   final tag = tags.tagOf(status.user?.id ?? '');
   final actions = <(String, VoidCallback)>[
@@ -798,14 +833,8 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
         );
       },
     ),
-    (
-      '复制正文',
-      () => showHoboCopyDialog(context, statusCopyText(status)),
-    ),
-    (
-      '复制链接',
-      () => copyText(context, 'https://m.weibo.cn/detail/${status.id}'),
-    ),
+    ('复制正文', () => showHoboCopyDialog(context, statusCopyText(status))),
+    ('复制链接', () => copyText(context, 'https://m.weibo.cn/detail/${status.id}')),
     (
       '分享微博',
       () => unawaited(() async {
@@ -818,18 +847,9 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
         }
       }()),
     ),
-    (
-      '生成长图',
-      () => openLongImage(context, status),
-    ),
-    (
-      '导出离线归档',
-      () => openArchiveStatus(context, status),
-    ),
-    (
-      '发给私信好友',
-      () => unawaited(showShareStatusToDmSheet(context, status)),
-    ),
+    ('生成长图', () => openLongImage(context, status)),
+    ('导出离线归档', () => openArchiveStatus(context, status)),
+    ('发给私信好友', () => unawaited(showShareStatusToDmSheet(context, status))),
     (
       '一键快转',
       () => unawaited(() async {
@@ -844,10 +864,7 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
       }()),
     ),
     if (status.retweeted != null || status.plainText.contains('//@'))
-      (
-        '按层查看转发链',
-        () => unawaited(showRepostChainSheet(context, status)),
-      ),
+      ('按层查看转发链', () => unawaited(showRepostChainSheet(context, status))),
     (
       '翻译正文',
       () => unawaited(() async {
@@ -876,23 +893,18 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
         () => unawaited(saveAllImagesToGallery(context, status.pics)),
       )
     else if (status.pics.length == 1)
-      (
-        '保存图片',
-        () => unawaited(saveAllImagesToGallery(context, status.pics)),
-      )
+      ('保存图片', () => unawaited(saveAllImagesToGallery(context, status.pics)))
     else if ((status.retweeted?.pics.length ?? 0) > 1)
       (
         '一键保存原博所有图片（${status.retweeted!.pics.length} 张）',
-        () => unawaited(
-          saveAllImagesToGallery(context, status.retweeted!.pics),
-        ),
+        () =>
+            unawaited(saveAllImagesToGallery(context, status.retweeted!.pics)),
       )
     else if (status.retweeted?.pics.length == 1)
       (
         '保存原博图片',
-        () => unawaited(
-          saveAllImagesToGallery(context, status.retweeted!.pics),
-        ),
+        () =>
+            unawaited(saveAllImagesToGallery(context, status.retweeted!.pics)),
       ),
     if (status.videos.length > 1)
       (
@@ -900,10 +912,7 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
         () => unawaited(saveAllVideosToGallery(context, status.videos)),
       )
     else if (status.videos.length == 1)
-      (
-        '保存视频',
-        () => unawaited(saveAllVideosToGallery(context, status.videos)),
-      )
+      ('保存视频', () => unawaited(saveAllVideosToGallery(context, status.videos)))
     else if ((status.retweeted?.videos.length ?? 0) > 1)
       (
         '一键保存原博全部视频（${status.retweeted!.videos.length} 个）',
@@ -919,15 +928,9 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
         ),
       ),
     if (status.isEdited)
-      (
-        '查看编辑历史',
-        () => openStatusEditHistory(context, status),
-      )
+      ('查看编辑历史', () => openStatusEditHistory(context, status))
     else if (status.retweeted?.isEdited == true)
-      (
-        '查看原博编辑历史',
-        () => openStatusEditHistory(context, status.retweeted!),
-      ),
+      ('查看原博编辑历史', () => openStatusEditHistory(context, status.retweeted!)),
     if (status.user != null && status.user!.id.isNotEmpty)
       (
         tag == FollowTag.special ? '取消特别关注' : '标记特别关注',
@@ -988,9 +991,7 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
             );
             showHoboToast(
               context,
-              nowHidden
-                  ? '已隐藏 @${status.user!.name} 的转发'
-                  : '已恢复显示其转发',
+              nowHidden ? '已隐藏 @${status.user!.name} 的转发' : '已恢复显示其转发',
             );
           } on Object {
             // 测试环境未提供 BlockList 时忽略。
@@ -1095,10 +1096,13 @@ Future<void> showStatusActions(BuildContext context, Status status) async {
       ),
     ],
     if (store.isFavorite(status.id))
-      ('移出本地收藏', () {
-        store.removeFavorite(status.id);
-        showHoboToast(context, '已移出收藏');
-      }),
+      (
+        '移出本地收藏',
+        () {
+          store.removeFavorite(status.id);
+          showHoboToast(context, '已移出收藏');
+        },
+      ),
   ];
   await showHoboActionSheet(context, title: '更多操作', actions: actions);
 }

@@ -116,6 +116,9 @@ void main() {
 
   testWidgets('搜索历史整段可折叠，清空后连标题一起消失', (tester) async {
     await pumpPage(tester);
+    // 搜索历史只在热搜页；fork 默认停在推荐博文，先切过去。
+    await tester.tap(find.text('热搜'));
+    await tester.pumpAndSettle();
     expect(find.byType(HoboRemovableChip), findsNWidgets(8));
     expect(find.text('搜索历史'), findsOneWidget);
     expect(find.text('清空'), findsOneWidget);
@@ -180,6 +183,9 @@ void main() {
     expect(find.text('热门'), findsOneWidget);
     expect(find.text('科技'), findsOneWidget);
     expect(find.byTooltip('刷新推荐'), findsOneWidget);
+    // 搜索历史只属于热搜页，推荐博文页里没有。
+    expect(find.text('搜索历史'), findsNothing);
+    expect(find.byType(HoboRemovableChip), findsNothing);
   });
 
   testWidgets('四个标准视口下历史展开 + 双胶囊分页不溢出', (tester) async {
@@ -193,6 +199,9 @@ void main() {
       expect(tester.takeException(), isNull, reason: '发现页 @ $size');
       expect(find.text('热搜'), findsOneWidget);
       expect(find.text('推荐博文'), findsOneWidget);
+      await tester.tap(find.text('热搜'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '热搜页 @ $size');
       expect(find.byType(HoboRemovableChip), findsNWidgets(8));
     }
   });

@@ -20,6 +20,7 @@ class NoticeList<T> extends StatefulWidget {
     this.reload,
     this.padding,
     this.refreshInset,
+    this.onLoaded,
   }) : assert(loader != null || cursorLoader != null);
 
   /// 按页号取第 [page] 页；`hasMore` 为 false 表示到底了。
@@ -46,6 +47,12 @@ class NoticeList<T> extends StatefulWidget {
 
   /// 刷新药丸的落点；顶部有固定内容时由调用方显式给。
   final double? refreshInset;
+
+  /// 刷新成功、列表内容已经换成最新一页后调用。
+  ///
+  /// 消息页用它把「在原地刷新看过的新通知」标为已读；只在成功时触发，
+  /// 失败保留旧内容和未读计数。
+  final VoidCallback? onLoaded;
 
   @override
   State<NoticeList<T>> createState() => _NoticeListState<T>();
@@ -121,6 +128,7 @@ class _NoticeListState<T> extends State<NoticeList<T>> {
         _loading = false;
         _loadingMore = false;
       });
+      widget.onLoaded?.call();
     } on Object catch (e) {
       if (!mounted || epoch != _epoch) return;
       setState(() {

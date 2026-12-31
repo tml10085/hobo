@@ -104,6 +104,7 @@ String exportBackupJson({
         : encodeFontTuning(settings.fontTuning),
     'comment_style': settings.commentStyle.key,
     'comment_spacing': settings.commentSpacing,
+    'status_side_padding': settings.statusSidePadding,
     'default_comment_sort': settings.defaultCommentSort.name,
     'tablet_layout': settings.tabletLayout.index,
     'confirm_like': settings.confirmLike,
@@ -111,6 +112,7 @@ String exportBackupJson({
     'confirm_exit': settings.confirmExit,
     'quick_switch_account': settings.quickSwitchAccount,
     'profile_tab_avatar': settings.profileTabAvatar,
+    'show_compose_fab': settings.showComposeFab,
     'clipboard_detect': settings.clipboardDetect,
     'notify_comments': settings.notifyComments,
     'notify_likes': settings.notifyLikes,
@@ -459,6 +461,10 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   }
   final commentSpacing = asDouble('comment_spacing');
   if (commentSpacing != null) settings.applyCommentSpacing(commentSpacing);
+  final statusSidePadding = asDouble('status_side_padding');
+  if (statusSidePadding != null) {
+    settings.applyStatusSidePadding(statusSidePadding);
+  }
   final defaultSort = asString('default_comment_sort');
   if (defaultSort != null) {
     settings.applyDefaultCommentSort(
@@ -477,6 +483,8 @@ void _applySettingsMap(Settings settings, Map<String, Object?> m) {
   if (quickSwitch != null) settings.applyQuickSwitchAccount(quickSwitch);
   final profileTabAvatar = asBool('profile_tab_avatar');
   if (profileTabAvatar != null) settings.applyProfileTabAvatar(profileTabAvatar);
+  final showComposeFab = asBool('show_compose_fab');
+  if (showComposeFab != null) settings.applyShowComposeFab(showComposeFab);
   final clipboardDetect = asBool('clipboard_detect');
   if (clipboardDetect != null) settings.applyClipboardDetect(clipboardDetect);
   final notifyComments = asBool('notify_comments');

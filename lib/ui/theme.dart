@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/hct/hct.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../data/settings.dart';
@@ -207,6 +208,39 @@ Color monetSubPostSurface(
     base,
   );
 }
+
+/// 微博列表 / 详情页的底色：卡片与扁平两种展示风格共用，换强调色（含
+/// Monet 壁纸取色与背景图取色）、配色风格或浅深色时都能跟着变。
+Color statusSurface(ColorScheme scheme, {bool isM3 = false}) {
+  final page = SurfaceLevel.page.colorOf(scheme, m3: isM3);
+  return _monetStatusTint(scheme, page);
+}
+
+/// 把 [base] 的色相换成主题强调色，明度保持不变，彩度抬到克制的下限。
+///
+/// 之前扁平页在页面底色上叠 32% 的 primaryContainer，Monet 高饱和强调色
+/// 会把整页压深、压绿；改成 HCT 只染色相后，浅色仍亮、深色不往更暗里压。
+/// 半透明表面（背景图模式）直接保留原色，避免再叠一层把底图盖住。
+Color _monetStatusTint(ColorScheme scheme, Color base) {
+  if (base.a < 1) return base;
+  final pureBlack =
+      scheme.brightness == Brightness.dark &&
+      scheme.surface == const Color(0xFF000000);
+  if (pureBlack) return base;
+  final origin = Hct.fromInt(base.toARGB32());
+  final accent = Hct.fromInt(scheme.primary.toARGB32());
+  // 单色主题（Monochrome）的 primary 几乎没有彩度，不能把底色染出色相。
+  if (accent.chroma < 4) return base;
+  final chroma = origin.chroma < _statusSurfaceChroma
+      ? _statusSurfaceChroma
+      : origin.chroma;
+  return Color(
+    Hct.from(accent.hue, chroma, origin.tone).toInt(),
+  ).withValues(alpha: base.a);
+}
+
+/// 微博底色保留的最低彩度：够看出主题色相，又不会像 32% 容器色那样压暗。
+const _statusSurfaceChroma = 6.0;
 
 /// 背景图模式下的半透明表面：
 /// - Prism：页 < 卡片 < 浮层依次更实，保证底图可见且文字对比度不靠纯色硬撑；

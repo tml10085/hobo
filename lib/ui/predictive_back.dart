@@ -33,6 +33,7 @@ abstract final class PredictiveBackCompat {
 
   /// 与原生排除区同生共死：只有国产 ROM 且仍处于兜底档时才武装应用内边缘识别器，
   /// 避免「让出了边缘却无人接收」的死区，也避免非国产 ROM 上与系统手势争抢。
+  /// 识别器覆盖整屏高度，而原生只申报手指附近的 200dp 窗口（见 #33）。
   static final ValueNotifier<bool> armedListenable = ValueNotifier<bool>(true);
   static bool _domestic = true;
   static bool _reportedNative = false;
