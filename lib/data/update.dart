@@ -88,26 +88,29 @@ class UpdateCheckResult {
 }
 
 abstract final class Updater {
-  /// 检查更新用的 GitHub 账号与仓库名：指向 fork（tml10085/hobo）。
+  /// 检查更新用的 GitHub 账号与仓库名：指向 Hobox（tml10085/hobox）。
   ///
-  /// fork 的安装包用自己的固定签名，和上游 ashshay/hobo 的签名不同，
-  /// 若去上游取包会因签名冲突装不上，所以发布与更新都走 fork。
+  /// Hobox 的安装包用自己的固定签名，和上游 ashshay/hobo 的签名不同，
+  /// 若去上游取包会因签名冲突装不上，所以发布与更新都走 Hobox 自己的仓库。
+  /// 仓库原名 tml10085/hobo，GitHub 会把旧地址 301 到新仓库，老版本照样能检查更新。
   static const owner = 'tml10085';
-  static const repository = 'hobo';
+  static const repository = 'hobox';
 
-  /// 上游原作者账号：只用于项目主页（GitHub Pages 介绍站点）。
+  /// 上游原作者账号与仓库：只用于原项目主页（GitHub Pages 介绍站点）。
   static const upstreamOwner = 'ashshay';
+  static const upstreamRepository = 'hobo';
 
-  /// 仓库主页，`https://github.com/tml10085/hobo`。
+  /// 仓库主页，`https://github.com/tml10085/hobox`。
   static const repoUrl = 'https://github.com/$owner/$repository';
 
   /// 上游的 GitHub Pages 介绍站点，`https://ashshay.github.io/hobo/`。
-  static const homepage = 'https://$upstreamOwner.github.io/$repository/';
+  static const homepage =
+      'https://$upstreamOwner.github.io/$upstreamRepository/';
 
-  /// Releases 列表，`https://github.com/tml10085/hobo/releases`。
+  /// Releases 列表，`https://github.com/tml10085/hobox/releases`。
   static const releasesPage = '$repoUrl/releases';
 
-  /// GitHub 最新 Release 页面，`https://github.com/tml10085/hobo/releases/latest`。
+  /// GitHub 最新 Release 页面，`https://github.com/tml10085/hobox/releases/latest`。
   static const latestReleasePage = '$releasesPage/latest';
 
   /// GitHub REST 接口：拉取最近 15 条 release，自己按版本号挑出最新的正式版。

@@ -8,12 +8,12 @@ void main() {
   group('fork 构建的四段式版本比较', () {
     Map<String, Object?> release(String tag) => {
       'tag_name': tag,
-      'html_url': 'https://github.com/tml10085/hobo/releases/tag/$tag',
+      'html_url': 'https://github.com/tml10085/hobox/releases/tag/$tag',
       'assets': [
         {
           'name': 'hobo-arm64.apk',
           'browser_download_url':
-              'https://github.com/tml10085/hobo/releases/download/$tag/hobo-arm64.apk',
+              'https://github.com/tml10085/hobox/releases/download/$tag/hobo-arm64.apk',
           'size': 1,
         },
       ],
