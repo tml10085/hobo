@@ -343,6 +343,18 @@ void main() {
     expect(find.text('搜索结果：猴淳良'), findsOneWidget);
     expect(find.text('综合'), findsWidgets);
     expect(find.text('推荐博文'), findsNothing, reason: '不应弹回浏览页');
+
+    // 排序 / 筛选胶囊要落在「综合 / 用户 / 话题」胶囊下面，不被它盖住（上游 #56）。
+    expect(
+      tester.getRect(find.text('筛选')).top,
+      greaterThan(tester.getRect(find.text('用户')).bottom),
+    );
+
+    // 点结果下方空白（或点一下停住惯性滚动）也不能把结果清掉。
+    await tester.tapAt(const Offset(206, 880));
+    await tester.pumpAndSettle();
+    expect(find.text('搜索结果：猴淳良'), findsOneWidget);
+    expect(find.text('推荐博文'), findsNothing, reason: '点空白不应清空结果');
   });
 
   testWidgets('焦点还在输入框时键盘落下（手势返回只收键盘）仍收起搜索框', (tester) async {

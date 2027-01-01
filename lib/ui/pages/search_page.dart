@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -609,7 +610,7 @@ class _SearchPageState extends State<SearchPage>
           bottom: _query.isEmpty
               ? null
               : PreferredSize(
-                  preferredSize: const Size.fromHeight(48),
+                  preferredSize: const Size.fromHeight(_resultsBarBottom),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: Center(
@@ -633,7 +634,9 @@ class _SearchPageState extends State<SearchPage>
         // 点内容区空白：清空输入并反向收缩（列表项、按钮自己的点击优先）。
         body: GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onTap: _searchOpen ? _collapseSearch : null,
+          // 已经出了搜索结果就不再响应：结果之间的缝隙、点一下停住惯性滚动
+          // （滚动中列表项不接收点击）都会落到这里，把整页结果清掉。
+          onTap: _searchOpen && _query.isEmpty ? _collapseSearch : null,
           child: _buildBody(),
         ),
       ),
@@ -805,8 +808,15 @@ class _SearchPageState extends State<SearchPage>
     );
   }
 
+  /// 搜索结果页顶栏下面还挂着 48dp 的「综合 / 用户 / 话题」胶囊，
+  /// pageTopInset 只算了顶栏本身，排序胶囊会被盖在下面（上游 issue #56）。
+  static const double _resultsBarBottom = 48;
+
   Widget _resultsFor(_SearchMode mode) {
-    final topInset = pageTopInset(context);
+    final topInset = math.max(
+      pageTopInset(context),
+      _topInset(context) + _resultsBarBottom,
+    );
     switch (mode) {
       case _SearchMode.feed:
         final feed = _feed;
@@ -869,6 +879,7 @@ class _SearchPageState extends State<SearchPage>
         if (users == null) return const SizedBox.shrink();
         return UserListView(
           controller: users,
+          topInset: topInset,
           onOpen: (user) => openUser(context, user),
           emptyTitle: '没有找到相关用户',
         );
