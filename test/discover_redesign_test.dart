@@ -301,6 +301,35 @@ void main() {
     expect(find.byType(HotRankRow), findsWidgets);
   });
 
+  testWidgets('推荐博文与热搜的下拉刷新指示器从顶栏下沿浮出，不藏在顶栏后面', (tester) async {
+    await pumpPage(tester);
+    final barBottom = tester.getRect(find.byType(HoboAppBar)).bottom;
+
+    Future<void> pullAndCheck(String listKey) async {
+      final list = verticalScrollableOf(listKey);
+      final gesture = await tester.startGesture(tester.getCenter(list));
+      // 拉 100px（药丸位移约 27px），没过刷新阈值：只看位置，不触发请求。
+      for (var i = 0; i < 5; i++) {
+        await gesture.moveBy(const Offset(0, 20));
+        await tester.pump();
+      }
+      final pill = find.byKey(const ValueKey('hobo-refresh-indicator'));
+      expect(pill, findsOneWidget, reason: '$listKey 下拉应浮出刷新药丸');
+      expect(
+        tester.getRect(pill).top,
+        greaterThan(barBottom),
+        reason: '$listKey 药丸被顶栏挡住',
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await pullAndCheck('discover-posts-list');
+    await tester.tap(find.text('热搜'));
+    await tester.pumpAndSettle();
+    await pullAndCheck('discover-hot-list');
+  });
+
   testWidgets('推荐博文不显示搜索历史，频道胶囊头到首条微博没有多余顶栏留白', (tester) async {
     await pumpHotPage(tester);
     expect(find.text('搜索历史'), findsOneWidget);

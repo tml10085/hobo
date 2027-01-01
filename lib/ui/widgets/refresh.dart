@@ -170,6 +170,7 @@ class _HoboRefreshState extends State<HoboRefresh>
         ),
         if (visible)
           Positioned(
+            key: const ValueKey('hobo-refresh-indicator'),
             left: 0,
             right: 0,
             top: widget.topInset + 6 + _pull * 0.55,

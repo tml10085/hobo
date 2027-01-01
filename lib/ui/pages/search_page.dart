@@ -1298,7 +1298,8 @@ class _SearchPageState extends State<SearchPage>
 
     return HoboRefresh(
       onRefresh: _loadHot,
-      topInset: 0,
+      // 内容铺到顶栏底下了：指示器要从顶栏下沿浮出，给 0 会整颗藏在顶栏后面。
+      topInset: _topInset(context) - 4,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onHotScroll,
         child: ListView(
@@ -1331,7 +1332,8 @@ class _SearchPageState extends State<SearchPage>
       // 列表自身不再算顶栏避让；只保留频道胶囊头一份顶栏留白。
       padding: EdgeInsets.only(bottom: bottomPad),
       dockInset: false,
-      refreshInset: 0,
+      // 同热搜页：指示器从顶栏下沿浮出，而不是藏在顶栏后面。
+      refreshInset: _topInset(context),
       headerSliver: SliverToBoxAdapter(
         child: Padding(
           key: const ValueKey('discover-posts-channel-header'),
