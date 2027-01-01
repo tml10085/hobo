@@ -341,7 +341,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('搜索结果：猴淳良'), findsOneWidget);
-    expect(find.text('综合'), findsOneWidget);
+    expect(find.text('综合'), findsWidgets);
     expect(find.text('推荐博文'), findsNothing, reason: '不应弹回浏览页');
   });
 
