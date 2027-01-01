@@ -1187,6 +1187,52 @@ class Store {
     });
   }
 
+  // ---- 关注分组缓存：按账号落盘，冷启动首帧直接恢复上次分组 ----
+
+  static const _followGroupsFile = 'follow_groups.json';
+
+  /// 是否已经为该账号落盘过关注分组列表（区分「未缓存」与「已缓存空表」）。
+  bool hasFollowGroups(String owner) {
+    final root = _readObject(_followGroupsFile);
+    return root[_snapshotOwner(owner)] is List;
+  }
+
+  /// 读某个账号上次落盘的关注分组列表；未缓存时返回空表。
+  List<FollowGroup> followGroups(String owner) {
+    final root = _readObject(_followGroupsFile);
+    final raw = root[_snapshotOwner(owner)];
+    if (raw is! List) return const [];
+    final out = <FollowGroup>[];
+    final seen = <String>{};
+    for (final entry in raw) {
+      final o = jObj(entry);
+      if (o == null) continue;
+      final gid = o.str('gid');
+      if (gid.isEmpty || !seen.add(gid)) continue;
+      out.add(FollowGroup(gid, o.str('title')));
+    }
+    return out;
+  }
+
+  /// 保存某个账号的关注分组列表，保留其他账号缓存。
+  void saveFollowGroups(String owner, List<FollowGroup> groups) {
+    final root = Map<String, dynamic>.from(_readObject(_followGroupsFile));
+    root[_snapshotOwner(owner)] = [
+      for (final group in groups)
+        if (group.gid.isNotEmpty) {'gid': group.gid, 'title': group.title},
+    ];
+    _write(_followGroupsFile, root);
+  }
+
+  /// 退出登录时清掉本地缓存的关注分组列表。
+  void clearFollowGroups() {
+    _cache[_followGroupsFile] = <String, dynamic>{};
+    final file = _file(_followGroupsFile);
+    _enqueueDiskOp(_followGroupsFile, () async {
+      if (await file.exists()) await file.delete();
+    });
+  }
+
   // ---- 屏蔽与白名单规则 ----
 
   List<BlockRule> blocks() => [

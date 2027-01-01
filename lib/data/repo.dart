@@ -529,7 +529,10 @@ class Repo extends ChangeNotifier {
     required this.settings,
     required this.followTags,
     Future<String> Function(String url, String? cookie)? webHeartbeatFetcher,
-  }) : _webHeartbeatFetcher = webHeartbeatFetcher ?? Api.getHtml {
+    Future<Map<String, dynamic>> Function(String url, String? cookie)?
+    followGroupsFetcher,
+  }) : _webHeartbeatFetcher = webHeartbeatFetcher ?? Api.getHtml,
+       _followGroupsFetcher = followGroupsFetcher {
     session = store.session();
     visitorCookie = store.visitorCookie();
     for (final status in store.favorites()) {
@@ -543,6 +546,8 @@ class Repo extends ChangeNotifier {
   final FollowTags followTags;
   final Future<String> Function(String url, String? cookie)
   _webHeartbeatFetcher;
+  final Future<Map<String, dynamic>> Function(String url, String? cookie)?
+  _followGroupsFetcher;
 
   /// 同一次网页心跳的并发调用（冷启动 + 回到前台 + 定时器可能撞在一起）合并成一个请求。
   Future<bool>? _heartbeatPending;
@@ -1016,6 +1021,7 @@ class Repo extends ChangeNotifier {
     if (hadSession) {
       await resetAccountCaches(clearSnapshotsAndScrolls: true);
       store.clearFeedSnapshots();
+      store.clearFollowGroups();
       store.clearSession();
       session = null;
       await CookieVault.clearWebViewCookies();
@@ -1106,6 +1112,7 @@ class Repo extends ChangeNotifier {
     _injectedCookieSignature = '';
     await resetAccountCaches(clearSnapshotsAndScrolls: true);
     store.clearFeedSnapshots();
+    store.clearFollowGroups();
     store.clearSession();
     session = null;
     await CookieVault.clearWebViewCookies();
@@ -1376,6 +1383,22 @@ class Repo extends ChangeNotifier {
     return FeedPage(items, next.isEmpty ? null : next);
   }
 
+  /// 当前账号是否已有关注分组缓存（包括已确认服务端为空列表的情况）。
+  bool hasCachedFollowGroups() {
+    if (guest) return false;
+    return _cachedFollowGroupsAt > 0 ||
+        store.hasFollowGroups(session?.uid ?? '');
+  }
+
+  /// 同步读取已缓存的关注分组（内存优先，其次本地落盘），用于冷启动首帧直接还原上次分组。
+  List<FollowGroup> cachedFollowGroups() {
+    if (guest) return const [];
+    if (_cachedFollowGroups.isNotEmpty) return _cachedFollowGroups;
+    final stored = store.followGroups(session?.uid ?? '');
+    if (stored.isNotEmpty) _cachedFollowGroups = stored;
+    return stored;
+  }
+
   /// 账号里的自建关注分组（网页版 `ajax/feed/allGroups`）。
   Future<List<FollowGroup>> followGroups({bool force = false}) async {
     if (guest) return const [];
@@ -1383,16 +1406,22 @@ class Repo extends ChangeNotifier {
         DateTime.now().millisecondsSinceEpoch - _cachedFollowGroupsAt <
         _followGroupsTtlMs;
     if (!force && fresh) return _cachedFollowGroups;
-    final root = await Api.getDesktop(
-      Api.url('https://weibo.com/ajax/feed/allGroups', const {
-        'is_new_segment': '1',
-        'fetch_hot': '1',
-      }),
-      _desktopCookieOrFallback(),
-    );
+    final ownerUid = session?.uid ?? '';
+    final url = Api.url('https://weibo.com/ajax/feed/allGroups', const {
+      'is_new_segment': '1',
+      'fetch_hot': '1',
+    });
+    final cookie = _desktopCookieOrFallback();
+    final fetcher = _followGroupsFetcher;
+    final root = fetcher != null
+        ? await fetcher(url, cookie)
+        : await Api.getDesktop(url, cookie);
+    // 请求期间可能已经切号或登出，丢弃过期响应，避免串写新账号或复活已清缓存。
+    if (!hasSession() || (session?.uid ?? '') != ownerUid) return const [];
     final groups = parseFollowGroups(root);
     _cachedFollowGroups = groups;
     _cachedFollowGroupsAt = DateTime.now().millisecondsSinceEpoch;
+    store.saveFollowGroups(ownerUid, groups);
     return groups;
   }
 
