@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hobo/data/block_rules.dart';
@@ -58,6 +59,26 @@ class _FakeDiscoverRepo extends Repo {
         'user': {'id': 'u1', 'screen_name': '推荐博主'},
       })!,
   ], null);
+
+  @override
+  Future<FeedPage> search(
+    String query, {
+    int page = 1,
+    bool force = true,
+    SearchSort sort = SearchSort.comprehensive,
+    SearchFilter filter = SearchFilter.empty,
+  }) async => FeedPage([
+    Status.from({
+      'id': 'search-1',
+      'mid': 'search-1',
+      'text': '搜索结果：$query',
+      'user': {'id': 'u2', 'screen_name': '搜索博主'},
+    })!,
+  ], null);
+
+  @override
+  Future<List<User>> matchFollowedUsers(String query, {int limit = 5}) async =>
+      const [];
 
   @override
   Future<List<String>> suggest(String keyword) async => const [];
@@ -299,6 +320,46 @@ void main() {
     expect(find.text('热搜条目20'), findsOneWidget);
     expect(find.text('共 20 条 · 全部热搜 · 下拉刷新'), findsOneWidget);
     expect(find.byType(HotRankRow), findsWidgets);
+  });
+
+  testWidgets('独立搜索页提交搜索后键盘落下，不会把搜索清空弹回浏览页', (tester) async {
+    await pumpPage(tester, showBack: true);
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+
+    // 真机：聚焦后键盘升起。
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), '猴淳良');
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 提交搜索：页面主动 unfocus，键盘随之落下。
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+
+    expect(find.text('搜索结果：猴淳良'), findsOneWidget);
+    expect(find.text('综合'), findsOneWidget);
+    expect(find.text('推荐博文'), findsNothing, reason: '不应弹回浏览页');
+  });
+
+  testWidgets('焦点还在输入框时键盘落下（手势返回只收键盘）仍收起搜索框', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), '草稿');
+    await tester.pump(const Duration(milliseconds: 400));
+
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('推荐博文'), findsOneWidget);
   });
 
   testWidgets('推荐博文与热搜的下拉刷新指示器从顶栏下沿浮出，不藏在顶栏后面', (tester) async {

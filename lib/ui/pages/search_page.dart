@@ -189,6 +189,10 @@ class _SearchPageState extends State<SearchPage>
       }
       if (!_keyboardWasVisible) return;
       _keyboardWasVisible = false;
+      // 只在「焦点还在输入框、键盘却落下去了」（手势返回只收键盘）时收起。
+      // 提交搜索 / 点候选会先主动 unfocus，键盘随之落下，这时不能收起，
+      // 否则刚发出的搜索被清空、又弹回浏览页，看起来就是「无法搜索」。
+      if (!_focus.hasFocus || _query.isNotEmpty) return;
       if (_searchOpen && !_collapsing) _collapseSearch();
     });
   }
