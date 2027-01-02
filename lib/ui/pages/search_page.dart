@@ -157,8 +157,65 @@ class _SearchPageState extends State<SearchPage>
     _input.addListener(_onInputChanged);
   }
 
+  ChromeController? _chrome;
+  int _seenDiscoverRequests = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 只有底栏一级的发现页响应「双击底栏发现」；独立搜索页不管。
+    if (widget.showBack) return;
+    ChromeController? chrome;
+    try {
+      chrome = context.read<ChromeController>();
+    } on Object {
+      chrome = null;
+    }
+    if (identical(chrome, _chrome)) return;
+    _chrome?.removeListener(_onChromeCommand);
+    _chrome = chrome?..addListener(_onChromeCommand);
+    _seenDiscoverRequests = chrome?.discoverRequests ?? 0;
+  }
+
+  void _onChromeCommand() {
+    final chrome = _chrome;
+    if (chrome == null || chrome.discoverRequests == _seenDiscoverRequests) {
+      return;
+    }
+    _seenDiscoverRequests = chrome.discoverRequests;
+    unawaited(_refreshDiscoverFromDock());
+  }
+
+  /// 双击底栏「发现」：收起搜索框，当前内容页先回顶再刷新（顶部浮出刷新药丸）。
+  Future<void> _refreshDiscoverFromDock() async {
+    if (_searchOpen && !_collapsing) _collapseSearch();
+    final hot = _discoverTab == _DiscoverTab.hot;
+    final scroll = hot ? _hotScroll : _discoverScroll;
+    if (scroll.hasClients && scroll.position.pixels > 1) {
+      final position = scroll.position;
+      final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      // 太远就直接跳，沿途构建几十张卡片会掉帧。
+      if (disabled || position.pixels > position.viewportDimension * 2.2) {
+        scroll.jumpTo(0);
+      } else {
+        await scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        );
+      }
+    }
+    if (!mounted) return;
+    if (hot) {
+      await _loadHot();
+    } else {
+      await _refreshDiscoverFeed();
+    }
+  }
+
   @override
   void dispose() {
+    _chrome?.removeListener(_onChromeCommand);
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _searchAnim.dispose();
@@ -1313,6 +1370,8 @@ class _SearchPageState extends State<SearchPage>
 
     return HoboRefresh(
       onRefresh: _loadHot,
+      // 双击底栏「发现」/ 点刷新按钮时也浮出旋转药丸。
+      refreshing: _loadingHot && _hot.isNotEmpty,
       // 内容铺到顶栏底下了：指示器要从顶栏下沿浮出，给 0 会整颗藏在顶栏后面。
       topInset: _topInset(context) - 4,
       child: NotificationListener<ScrollNotification>(

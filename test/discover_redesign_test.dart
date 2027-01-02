@@ -32,33 +32,42 @@ class _FakeDiscoverRepo extends Repo {
 
   static const _hotLabels = ['爆', '新', '沸', '热'];
 
+  int hotCalls = 0;
+  int discoverCalls = 0;
+
   @override
   Future<List<HotItem>> hot({
     HotBoard board = HotBoard.realtime,
     bool force = false,
-  }) async => [
-    for (var i = 0; i < 20; i++)
-      HotItem(
-        title: '热搜条目${i + 1}',
-        rank: i + 1,
-        label: i < _hotLabels.length ? _hotLabels[i] : '',
-      ),
-  ];
+  }) async {
+    hotCalls++;
+    return [
+      for (var i = 0; i < 20; i++)
+        HotItem(
+          title: '热搜条目${i + 1}',
+          rank: i + 1,
+          label: i < _hotLabels.length ? _hotLabels[i] : '',
+        ),
+    ];
+  }
 
   @override
   Future<FeedPage> discoverFeed(
     DiscoverChannel channel, {
     String? sinceId,
     bool force = false,
-  }) async => FeedPage([
-    for (var i = 0; i < 20; i++)
-      Status.from({
-        'id': 'disc-$i',
-        'mid': 'disc-$i',
-        'text': '推荐博文${i + 1}',
-        'user': {'id': 'u1', 'screen_name': '推荐博主'},
-      })!,
-  ], null);
+  }) async {
+    discoverCalls++;
+    return FeedPage([
+      for (var i = 0; i < 20; i++)
+        Status.from({
+          'id': 'disc-$i',
+          'mid': 'disc-$i',
+          'text': '推荐博文${i + 1}',
+          'user': {'id': 'u1', 'screen_name': '推荐博主'},
+        })!,
+    ], null);
+  }
 
   @override
   Future<FeedPage> search(
@@ -355,6 +364,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('搜索结果：猴淳良'), findsOneWidget);
     expect(find.text('推荐博文'), findsNothing, reason: '点空白不应清空结果');
+  });
+
+  testWidgets('双击底栏「发现」：当前内容页回顶并刷新', (tester) async {
+    await pumpPage(tester);
+    final posts = verticalScrollableOf('discover-posts-list');
+    await tester.drag(posts, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    final scroll = tester.state<ScrollableState>(posts).position;
+    expect(scroll.pixels, greaterThan(0));
+
+    final before = repo.discoverCalls;
+    chrome.requestDiscoverRefresh();
+    await tester.pumpAndSettle();
+    expect(scroll.pixels, 0, reason: '推荐博文回到顶部');
+    expect(repo.discoverCalls, greaterThan(before), reason: '推荐博文重新拉取');
+
+    await tester.tap(find.text('热搜'));
+    await tester.pumpAndSettle();
+    final hotBefore = repo.hotCalls;
+    chrome.requestDiscoverRefresh();
+    await tester.pumpAndSettle();
+    expect(repo.hotCalls, greaterThan(hotBefore), reason: '热搜重新拉取');
   });
 
   testWidgets('焦点还在输入框时键盘落下（手势返回只收键盘）仍收起搜索框', (tester) async {

@@ -282,8 +282,15 @@ class _HoboShellState extends State<HoboShell> with WidgetsBindingObserver {
 
   /// 再点一次当前格：首页回顶并刷新。底栏与侧栏共用（探针按各自的几何判落点）。
   void _onNavDoubleTap(int index) {
-    if (index != 0) return;
-    _refreshHome();
+    if (index == 0) {
+      _refreshHome();
+    } else if (index == 1) {
+      // fork：双击「发现」回顶并刷新当前内容页（推荐博文 / 热搜）。
+      final chrome = context.read<ChromeController>();
+      chrome.setHidden(false);
+      if (_index != 1) setState(() => _index = 1);
+      chrome.requestDiscoverRefresh();
+    }
   }
 
   /// 按住「我」约半秒：弹出账号切换。

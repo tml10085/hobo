@@ -33,4 +33,14 @@ class ChromeController extends ChangeNotifier {
     _homeRequests++;
     notifyListeners();
   }
+
+  int _discoverRequests = 0;
+
+  /// 双击底栏「发现」的累加计数：发现页回到当前内容页顶部并刷新。
+  int get discoverRequests => _discoverRequests;
+
+  void requestDiscoverRefresh() {
+    _discoverRequests++;
+    notifyListeners();
+  }
 }
