@@ -101,6 +101,37 @@ void main() {
     expect(detail!.title, '测试标题');
     expect(detail.author?.name, '博主甲');
     expect(detail.readCount, '1.2万');
+    // 接口没给封面：直接用卡片封面，不再有备用。
+    expect(detail.cover, '');
+
+    // 封面字段是对象时取里面的地址，不能 toString 成乱码；卡片封面作失败备用。
+    final withCover = parseArticleDetail(
+      {
+        'data': {
+          'title': 't',
+          'content': '<p>x</p>',
+          'cover_img': {
+            'image': {'url': 'https://wx1.sinaimg.cn/large/api.jpg'},
+          },
+        },
+      },
+      fallbackTitle: '',
+      fallbackUrl: '',
+      fallbackCover: 'https://wx2.sinaimg.cn/orj360/card.jpg',
+    )!;
+    expect(withCover.cover, 'https://wx1.sinaimg.cn/large/api.jpg');
+    expect(withCover.coverFallback, 'https://wx2.sinaimg.cn/orj360/card.jpg');
+
+    final onlyCard = parseArticleDetail(
+      {
+        'data': {'title': 't', 'content': '<p>x</p>', 'cover_img': ''},
+      },
+      fallbackTitle: '',
+      fallbackUrl: '',
+      fallbackCover: 'https://wx2.sinaimg.cn/orj360/card.jpg',
+    )!;
+    expect(onlyCard.cover, 'https://wx2.sinaimg.cn/orj360/card.jpg');
+    expect(onlyCard.coverFallback, '');
 
     final att = AttitudeItem.from({
       'id': '77',

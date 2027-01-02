@@ -215,7 +215,10 @@ class _ArticlePageState extends State<ArticlePage> {
               context,
               pics: [
                 Pic(
-                  thumb: detail.cover,
+                  // 卡片封面已知能显示，作缩略图兜底。
+                  thumb: detail.coverFallback.isNotEmpty
+                      ? detail.coverFallback
+                      : detail.cover,
                   large: detail.cover,
                   heroTag: 'article:$articleScope:cover',
                 ),
@@ -233,7 +236,11 @@ class _ArticlePageState extends State<ArticlePage> {
                   ),
                   child: AspectRatio(
                     aspectRatio: 16 / 9,
-                    child: RemoteImage(url: detail.cover, fit: BoxFit.cover),
+                    child: RemoteImage(
+                      url: detail.cover,
+                      fallbackUrl: detail.coverFallback,
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),

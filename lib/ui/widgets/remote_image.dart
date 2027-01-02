@@ -25,6 +25,7 @@ class RemoteImage extends StatefulWidget {
     this.filterQuality = FilterQuality.low,
     this.maxCacheWidth = 1080,
     this.allowDataSaver = true,
+    this.fallbackUrl = '',
   });
 
   final String url;
@@ -41,12 +42,22 @@ class RemoteImage extends StatefulWidget {
   /// 是否允许应用省流 / 无图模式（看图页等显式点开的场景传 `false`）。
   final bool allowDataSaver;
 
+  /// [url] 加载失败时立刻改用的备用地址（如文章封面失败时换成信息流卡片上那张）。
+  final String fallbackUrl;
+
   @override
   State<RemoteImage> createState() => _RemoteImageState();
 }
 
 class _RemoteImageState extends State<RemoteImage> {
   bool _manualLoaded = false;
+
+  /// 主地址失败后是否已切到 [RemoteImage.fallbackUrl]。
+  bool _useFallback = false;
+
+  String get _url => _useFallback && widget.fallbackUrl.isNotEmpty
+      ? widget.fallbackUrl
+      : widget.url;
 
   /// 失败后整块重建 [Image] 的次数：失败的 provider 已从 ImageCache 逐出，
   /// 换个 key 重建就会重新发起请求。
@@ -92,6 +103,7 @@ class _RemoteImageState extends State<RemoteImage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _manualLoaded = false;
+      _useFallback = false;
       _reloads = 0;
       _scheduledReload = -1;
       _reloadTimer?.cancel();
@@ -135,7 +147,7 @@ class _RemoteImageState extends State<RemoteImage> {
       );
     }
 
-    if (widget.url.isEmpty) {
+    if (_url.isEmpty) {
       return wrapRadius(_placeholder(placeholder));
     }
 
@@ -147,7 +159,7 @@ class _RemoteImageState extends State<RemoteImage> {
             mode: mode,
             isCellular: isCellular,
           );
-          final isGif = isGifImageUrl(widget.url);
+          final isGif = isGifImageUrl(_url);
           if (saving && (hideImages || isGif)) {
             return wrapRadius(
               _dataSaverPlaceholder(
@@ -157,7 +169,7 @@ class _RemoteImageState extends State<RemoteImage> {
               ),
             );
           }
-          final effectiveUrl = pickDataSaverUrl(widget.url, active: saving);
+          final effectiveUrl = pickDataSaverUrl(_url, active: saving);
           final maxW = saving
               ? widget.maxCacheWidth.clamp(120, 480)
               : widget.maxCacheWidth;
@@ -169,7 +181,7 @@ class _RemoteImageState extends State<RemoteImage> {
     }
 
     return wrapRadius(
-      _buildImage(context, widget.url, placeholder, widget.maxCacheWidth),
+      _buildImage(context, _url, placeholder, widget.maxCacheWidth),
     );
   }
 
@@ -254,7 +266,22 @@ class _RemoteImageState extends State<RemoteImage> {
       errorBuilder: (context, error, stack) {
         // 偶发失败（弱网、节点抖动）稍后自动再拉。不在这里挂点按手势：
         // 外层的点击（头像进主页、九宫格进看图）不能被失败图吞掉。
-        _scheduleAutoReload();
+        if (!_useFallback &&
+            widget.fallbackUrl.isNotEmpty &&
+            widget.fallbackUrl != widget.url) {
+          // 有备用地址就直接换，不等自动重试。构建期间不能 setState，推到帧末。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _useFallback) return;
+            _reloadTimer?.cancel();
+            setState(() {
+              _useFallback = true;
+              _reloads = 0;
+              _scheduledReload = -1;
+            });
+          });
+        } else {
+          _scheduleAutoReload();
+        }
         return _placeholder(
           placeholder,
           child: Center(

@@ -949,12 +949,16 @@ class ArticleDetail {
     this.bodyHtml = '',
     this.readCount = '',
     this.sourceUrl = '',
+    this.coverFallback = '',
   });
 
   final String title;
   final User? author;
   final String createdAt;
   final String cover;
+
+  /// [cover] 加载失败时的备用封面（信息流卡片上那张，已知能显示）。
+  final String coverFallback;
   final String bodyHtml;
   final String readCount;
   final String sourceUrl;
@@ -4548,11 +4552,14 @@ ArticleDetail? parseArticleDetail(
   final title = firstNonEmpty([data.str('title'), fallbackTitle]).trim();
   if (title.isEmpty && body.isEmpty) return null;
   final userObj = data.obj('userinfo') ?? data.obj('user');
-  final rawCover = firstNonEmpty([
-    data.str('cover_img'),
-    data.str('image'),
-    fallbackCover,
-  ]);
+  final apiCover = normalizeMediaUrl(
+    firstNonEmpty([
+      _articleCoverUrl(data['cover_img']),
+      _articleCoverUrl(data['image']),
+      _articleCoverUrl(data['cover']),
+    ]),
+  );
+  final cardCover = normalizeMediaUrl(fallbackCover);
   final readRaw = data.str('read_count').trim();
   final readCount = readRaw.isEmpty
       ? (data.intOf('read_count') > 0 ? '${data.intOf('read_count')}' : '')
@@ -4563,9 +4570,27 @@ ArticleDetail? parseArticleDetail(
     createdAt: normalizeWeiboTime(
       firstNonEmpty([data.str('create_at'), data.str('created_at')]),
     ),
-    cover: normalizeMediaUrl(rawCover),
+    cover: apiCover.isNotEmpty ? apiCover : cardCover,
+    // 接口给的封面偶尔拉不下来（换了图床 / 签名地址），阅读页失败时换成卡片上那张。
+    coverFallback: apiCover.isNotEmpty && cardCover != apiCover ? cardCover : '',
     bodyHtml: body,
     readCount: readCount,
     sourceUrl: fallbackUrl,
   );
+}
+
+/// 文章封面字段可能是字符串，也可能是 `{url}` / `{image: {url}}` 这类对象；
+/// 对象不能直接 toString 当地址用（会变成 `{url: …}` 这样的乱码而必然加载失败）。
+String _articleCoverUrl(Object? value) {
+  if (value is String) {
+    final text = value.trim();
+    return text.startsWith('http') || text.startsWith('//') ? text : '';
+  }
+  if (value is Map) {
+    for (final key in const ['url', 'src', 'pic', 'large', 'image']) {
+      final nested = _articleCoverUrl(value[key]);
+      if (nested.isNotEmpty) return nested;
+    }
+  }
+  return '';
 }
