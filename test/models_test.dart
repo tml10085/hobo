@@ -106,6 +106,28 @@ void main() {
         'https://m.weibo.cn/detail/456',
       );
       expect(weiboStatusId('https://m.weibo.cn/detail/789'), '789');
+      // 网页版分享链接 / 短链展开后的落点：uid/mid、uid/bid、status/bid。
+      expect(
+        weiboStatusId('https://weibo.com/1642634100/4567890123456789'),
+        '4567890123456789',
+      );
+      // 对照值由 mid→bid 反向换算得出；含中间组补零的情形。
+      expect(weiboBidToMid('Jsu8cevgF'), '4567890123456789');
+      expect(weiboBidToMid('O5bag03d7'), '5012345600012345');
+      expect(weiboBidToMid('KbKpi001Z'), '4628000000000123');
+      expect(
+        weiboStatusId('https://weibo.com/1642634100/Jsu8cevgF'),
+        '4567890123456789',
+      );
+      expect(
+        weiboStatusId('https://m.weibo.cn/status/O5bag03d7'),
+        '5012345600012345',
+      );
+      // 普通路径与站外链接不能被当成微博。
+      expect(weiboStatusId('https://weibo.com/1642634100/follow'), isNull);
+      expect(weiboStatusId('https://weibo.com/1642634100/favorites'), isNull);
+      expect(weiboStatusId('https://example.com/12345678/Iu3BXfp3K'), isNull);
+      expect(weiboStatusId('https://weibo.com/u/1642634100'), isNull);
       expect(weiboUserId('https://m.weibo.cn/u/42'), '42');
       expect(weiboMentionName('https://m.weibo.cn/n/%E5%B0%8F%E6%98%8E'), '小明');
       expect(

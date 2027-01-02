@@ -188,9 +188,13 @@ class _WebPageState extends State<WebPage> {
         children: [
           if (controller != null)
             Positioned.fill(
-              child: Listener(
-                onPointerDown: (_) => _userInteracted = true,
-                child: WebViewWidget(controller: controller),
+              // 顶栏浮在 body 上方；原生 WebView 不认 Flutter 的留白，
+              // 得整块让出顶栏高度，否则网页顶部一截被顶栏盖住（上游 issue #59）。
+              child: AppBarClearance(
+                child: Listener(
+                  onPointerDown: (_) => _userInteracted = true,
+                  child: WebViewWidget(controller: controller),
+                ),
               ),
             )
           else if (_error != null)

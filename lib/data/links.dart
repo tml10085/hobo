@@ -208,21 +208,64 @@ bool isVideoLink(String raw) {
 }
 
 /// 单条微博链接里的 id：面板的「全文」和被分享的微博都靠它进详情页。
+///
+/// 认得的形式（`bid` 是 9 位左右的 base62 短码，换算成数字 mid）：
+/// - `m.weibo.cn/status/<mid|bid>`、`m.weibo.cn/detail/<mid|bid>`
+/// - `weibo.com/<uid>/<mid|bid>`、`m.weibo.cn/<uid>/<mid>`（网页版分享链接、
+///   「网页链接」短链展开后的常见落点——以前只认上一种，其余都进了内置网页）
 String? weiboStatusId(String raw) {
   var path = raw.trim().split('?').first.split('#').first;
   final scheme = path.indexOf('://');
   if (scheme >= 0) path = path.substring(scheme + 3);
   if (path.startsWith('//')) path = path.substring(2);
   final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+  var host = '';
   if (segments.isNotEmpty &&
       (segments.first.contains('.') || segments.first.contains(':'))) {
-    segments.removeAt(0);
+    host = segments.removeAt(0).toLowerCase();
   }
   if (segments.length < 2) return null;
   final head = segments[0];
   final id = segments[1];
-  if (head != 'status' && head != 'detail') return null;
-  return RegExp(r'^\d+$').hasMatch(id) ? id : null;
+  if (head == 'status' || head == 'detail') return _statusIdFrom(id);
+  final weiboHost =
+      host.isEmpty ||
+      host == 'weibo.com' ||
+      host.endsWith('.weibo.com') ||
+      host == 'weibo.cn' ||
+      host.endsWith('.weibo.cn');
+  if (weiboHost && segments.length == 2 && RegExp(r'^\d{5,}$').hasMatch(head)) {
+    return _statusIdFrom(id);
+  }
+  return null;
+}
+
+String? _statusIdFrom(String id) {
+  if (RegExp(r'^\d+$').hasMatch(id)) return id;
+  return weiboBidToMid(id);
+}
+
+const _base62 =
+    '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/// 微博 `bid`（如 `Pa1b2C3dE`）→ 数字 mid。从尾部每 4 位一组按 base62 解码，
+/// 除最前一组外都补足 7 位十进制。不像 bid 的返回 null（避免把普通路径当成微博）。
+String? weiboBidToMid(String bid) {
+  if (!RegExp(r'^[0-9A-Za-z]{8,10}$').hasMatch(bid)) return null;
+  // 纯小写字母的多半是路径单词（如 `favorites`），不是短码。
+  if (!RegExp(r'[0-9A-Z]').hasMatch(bid)) return null;
+  final groups = <String>[];
+  for (var end = bid.length; end > 0; end -= 4) {
+    final start = end - 4 < 0 ? 0 : end - 4;
+    var value = 0;
+    for (final ch in bid.substring(start, end).split('')) {
+      value = value * 62 + _base62.indexOf(ch);
+    }
+    final text = value.toString();
+    groups.insert(0, start == 0 ? text : text.padLeft(7, '0'));
+  }
+  final mid = groups.join().replaceFirst(RegExp(r'^0+'), '');
+  return mid.isEmpty ? null : mid;
 }
 
 /// 普通 `#话题#` 搜索链接 → 话题文本，超话（100808）返回 null。
